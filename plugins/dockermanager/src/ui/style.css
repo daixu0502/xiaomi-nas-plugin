@@ -139,6 +139,212 @@
 [data-minas-plugin="dockermanager"] .filter-bar{flex-wrap: wrap;}
 [data-minas-plugin="dockermanager"] .filter{border-color: var(--line); color: var(--text); background: var(--surface-solid);}
 [data-minas-plugin="dockermanager"] .filter.active{border-color: var(--blue-dark); color: var(--blue-dark); background: rgb(223, 243, 252);}
+[data-minas-plugin="dockermanager"] #upgradeStatus {
+  margin: 12px 0;
+  padding: 9px 12px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  background: var(--soft);
+  color: var(--text);
+}
+[data-minas-plugin="dockermanager"] #upgradeStatus:is([data-state="error"], [data-state="missing"]) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+[data-minas-plugin="dockermanager"].workbench-ui #containerList .resource-head {
+  justify-content: flex-start;
+  gap: 10px;
+}
+[data-minas-plugin="dockermanager"].workbench-ui #containerList .resource-title {
+  flex: 0 1 auto;
+}
+[data-minas-plugin="dockermanager"] #containerList .container-row-state {
+  flex-shrink: 0;
+}
+[data-minas-plugin="dockermanager"].workbench-ui #containerList .workbench-row-actions {
+  gap: 7px;
+}
+[data-minas-plugin="dockermanager"].workbench-ui #containerList .workbench-row-actions button {
+  min-height: 34px;
+  padding: 5px 9px;
+  white-space: nowrap;
+}
+[data-minas-plugin="dockermanager"].workbench-ui #containerList .upgrade-button {
+  min-width: 76px;
+  background: var(--soft);
+  border-color: var(--soft);
+  color: var(--accent);
+}
+[data-minas-plugin="dockermanager"].workbench-ui #containerList .stop-button {
+  --button-focus: var(--warning);
+  background: var(--warning-soft);
+  border-color: var(--warning-soft);
+  color: var(--warning);
+}
+[data-minas-plugin="dockermanager"].workbench-ui #containerList .upgrade-button.button-loading:disabled {
+  background: var(--soft) !important;
+  border-color: var(--soft) !important;
+  color: var(--accent) !important;
+  gap: 4px;
+}
+[data-minas-plugin="dockermanager"] #containerList .upgrade-button .button-spinner {
+  width: 12px;
+  height: 12px;
+  flex-basis: 12px;
+}
+[data-minas-plugin="dockermanager"].workbench-ui #containerList .workbench-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+[data-minas-plugin="dockermanager"].workbench-ui #containerList .workbench-more::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+[data-minas-plugin="dockermanager"].workbench-ui #containerList .workbench-more[aria-expanded="true"]::after {
+  margin-top: 3px;
+  transform: rotate(225deg);
+}
+[data-minas-plugin="dockermanager"].workbench-ui #containerList .workbench-more-body:not([hidden]) {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 5px;
+  padding: 6px;
+  border-radius: 8px;
+}
+[data-minas-plugin="dockermanager"].workbench-ui #containerList .workbench-more-body button {
+  min-width: 0;
+  padding-inline: 4px;
+}
+[data-minas-plugin="dockermanager"].workbench-ui #containerList .workbench-row-actions button:hover:not(:disabled) {
+  filter: none;
+  box-shadow: none;
+}
+[data-minas-plugin="dockermanager"].workbench-ui #containerList .workbench-row-actions button:active:not(:disabled) {
+  filter: brightness(.93);
+}
+@container workbench-page (max-width: 400px) {
+  [data-minas-plugin="dockermanager"].workbench-ui #containerList .workbench-row-actions {
+    justify-content: flex-start;
+  }
+  [data-minas-plugin="dockermanager"].workbench-ui #containerList .workbench-more-body:not([hidden]) {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+[data-minas-plugin="dockermanager"] #containerDetails:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  width: min(640px, calc(100% - 28px));
+  overflow: hidden;
+}
+[data-minas-plugin="dockermanager"] #containerDetails :is(.modal-heading, .modal-actions) {
+  position: static;
+  flex: 0 0 auto;
+}
+[data-minas-plugin="dockermanager"] #containerDetails .inspect-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px 12px;
+  min-width: 0;
+}
+[data-minas-plugin="dockermanager"] #closeContainerDetails {
+  flex: 0 0 36px;
+}
+[data-minas-plugin="dockermanager"] #containerDetailsContent {
+  display: grid;
+  gap: 18px;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--disabled-border) transparent;
+  overscroll-behavior: contain;
+}
+[data-minas-plugin="dockermanager"] #containerDetailsContent :is(h3, h4, p, dl, dd) {
+  margin: 0;
+}
+[data-minas-plugin="dockermanager"] .inspect-section {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+[data-minas-plugin="dockermanager"] .inspect-section .inspect-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 18px;
+}
+[data-minas-plugin="dockermanager"] .inspect-section > .inspect-fields,
+[data-minas-plugin="dockermanager"] .inspect-card {
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+}
+[data-minas-plugin="dockermanager"] .inspect-section .inspect-wide {
+  grid-column: 1 / -1;
+}
+[data-minas-plugin="dockermanager"] .inspect-section :is(dt, .inspect-network-mode, .inspect-empty) {
+  color: var(--muted);
+}
+[data-minas-plugin="dockermanager"] #containerDetailsContent .inspect-fields dd {
+  margin-top: 3px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+[data-minas-plugin="dockermanager"] .inspect-card h4 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+[data-minas-plugin="dockermanager"] #containerDetailsContent .inspect-card h4 + .inspect-fields {
+  margin-top: 8px;
+}
+[data-minas-plugin="dockermanager"] .inspect-ports {
+  width: 100%;
+  table-layout: fixed;
+  border-spacing: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  overflow: hidden;
+}
+[data-minas-plugin="dockermanager"] .inspect-ports :is(th, td) {
+  padding: 8px 10px;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+[data-minas-plugin="dockermanager"] .inspect-ports thead {
+  background: var(--bg);
+  color: var(--muted);
+}
+[data-minas-plugin="dockermanager"] .inspect-ports thead th:first-child {
+  width: 28%;
+}
+[data-minas-plugin="dockermanager"] .inspect-ports thead th:last-child {
+  width: 24%;
+}
+[data-minas-plugin="dockermanager"] .inspect-ports tbody :is(th, td) {
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 420px) {
+  [data-minas-plugin="dockermanager"] #containerDetailsContent {
+    padding: 12px;
+  }
+  [data-minas-plugin="dockermanager"] .inspect-ports :is(th, td) {
+    padding: 7px 6px;
+  }
+}
 
 /* BEGIN SHARED FORM CONTROLS */
 /* [data-minas-plugin="dockermanager"] is replaced with the plugin scope by sync-ui-controls.py. */

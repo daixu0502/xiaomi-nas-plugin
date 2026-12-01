@@ -14,7 +14,6 @@ import subprocess
 import sys
 import time
 import urllib.parse
-import contextlib
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -230,7 +229,9 @@ def inspect_containers(ids):
             "exitCode": state.get("ExitCode"),
             "startedAt": state.get("StartedAt") or "",
             "finishedAt": state.get("FinishedAt") or "",
+            "health": (state.get("Health") or {}).get("Status") or "",
             "restartPolicy": (host.get("RestartPolicy") or {}).get("Name") or "no",
+            "networkMode": host.get("NetworkMode") or "",
             "command": config.get("Cmd") or [],
             "entrypoint": config.get("Entrypoint") or [],
             "ports": ports,
@@ -245,6 +246,8 @@ def inspect_containers(ids):
                 "name": name,
                 "ip": (value or {}).get("IPAddress") or "",
                 "gateway": (value or {}).get("Gateway") or "",
+                "ipv6": (value or {}).get("GlobalIPv6Address") or "",
+                "ipv6Gateway": (value or {}).get("IPv6Gateway") or "",
                 "mac": (value or {}).get("MacAddress") or "",
             } for name, value in networks.items()],
         })
@@ -310,13 +313,12 @@ def write_upgrade_status(payload):
 
 
 def read_upgrade_status():
-    try:
-        value = user_state_io.read_state(STATE_USER, 'dockermanager', UPGRADE_STATUS)
-        if isinstance(value, dict) and value.get('state')=='running' and value.get('bootId')!=Path('/proc/sys/kernel/random/boot_id').read_text().strip():
-            value.update(state='error',message='上次容器升级随系统重启中断',pid=None)
-        return value if isinstance(value, dict) else None
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
+    value = user_state_io.read_state(STATE_USER, 'dockermanager', UPGRADE_STATUS)
+    return value if isinstance(value, dict) else None
+
+
+def public_upgrade_status(status):
+    return {key: value for key, value in status.items() if key not in ('pid', 'processStart', 'bootId')}
 
 
 def raw_container_inspect(target):
@@ -427,15 +429,10 @@ def reconnect_network(container, network_name, settings, item):
 def set_upgrade_progress(task_id, target, name, stage, message, pid=None):
     value = {
         "taskId": task_id, "state": "running", "target": target,
-        "name": name, "stage": stage, "message": message,
+        "name": name, "stage": stage, "message": message, "pid": pid or os.getpid(),
     }
-    if pid is not None:
-        value["pid"] = pid
-    else:
-        previous = read_upgrade_status() or {}
-        if previous.get("taskId") == task_id and previous.get("pid"):
-            value["pid"] = previous["pid"]
     write_upgrade_status(value)
+    return public_upgrade_status(value)
 
 
 def wait_for_recreated_container(container_id, seconds=8):
@@ -671,7 +668,12 @@ def run_upgrade_worker(task_id, target):
 
 def launch_upgrade_worker(task_id, target, name):
     read_fd, write_fd = os.pipe()
-    pid = os.fork()
+    try:
+        pid = os.fork()
+    except BaseException:
+        os.close(read_fd)
+        os.close(write_fd)
+        raise
     if pid == 0:
         try:
             os.close(write_fd)
@@ -682,59 +684,58 @@ def launch_upgrade_worker(task_id, target, name):
             if devnull > 2:
                 os.close(devnull)
             os.setsid()
-            os.read(read_fd, 1)
+            accepted = os.read(read_fd, 1) == b"1"
             os.close(read_fd)
-            run_upgrade_worker(task_id, target)
+            if accepted:
+                run_upgrade_worker(task_id, target)
         finally:
             os._exit(0)
     os.close(read_fd)
     try:
-        set_upgrade_progress(task_id, target, name, "queued", "正在准备升级…", pid=pid)
+        status = set_upgrade_progress(task_id, target, name, "queued", "正在准备升级…", pid=pid)
         os.write(write_fd, b"1")
     finally:
         os.close(write_fd)
+    return status
 
 
 def container_upgrade(request):
     target = safe_target(request)
-    active = read_upgrade_status()
-    if active and worker_alive(active):
-        if active.get("target") != target:
-            raise ApiError("另一个容器正在升级，请等待完成")
-        return {
-            "accepted": True, "taskId": active.get("taskId"),
-            "message": active.get("message", "容器升级正在进行"),
-        }
     item = raw_container_inspect(target)
     name = (item.get("Name") or "").lstrip("/")
     image_reference = (item.get("Config") or {}).get("Image") or ""
     if not image_reference or image_reference.startswith("sha256:"):
         raise ApiError("该容器没有可拉取的镜像标签，无法自动升级")
     task_id = "%d-%s" % (int(time.time() * 1000), os.urandom(4).hex())
-    launch_upgrade_worker(task_id, target, name)
-    return {
-        "accepted": True, "taskId": task_id,
-        "message": "已开始拉取镜像并升级 %s" % name,
-    }
+    return dict(launch_upgrade_worker(task_id, target, name), accepted=True)
 
 
 def container_upgrade_status(request, readonly=False):
     status = read_upgrade_status()
-    task_id = required_text(request, "taskId", 80) if request.get('taskId') else (status or {}).get('taskId')
-    if not status and not task_id: return {'state':'idle'}
-    if not status or status.get("taskId") != task_id:
-        raise ApiError("未找到容器升级任务")
-    if status.get("state") == "running" and not worker_alive(status):
+    task_id = required_text(request, "taskId", 80) if request.get('taskId') else None
+    if status and status.get('state') == 'running' and not worker_alive(status):
         if readonly:
-            return {**{k: v for k, v in status.items() if k not in ('pid', 'processStart')},
-                    'state': 'error', 'message': '升级进程已中断，维护结束后将核对容器状态'}
-        try:
-            with runtime.docker_transaction():recover_upgrade()
-            message='容器升级进程中断，已核对并恢复未完成事务；请刷新容器状态'
-        except Exception as exc:message='容器升级中断，事务等待恢复：'+str(exc)
-        status.update({'state':'error','message':message})
-        write_upgrade_status(status)
-    return {key: value for key, value in status.items() if key not in ('pid', 'processStart')}
+            status = read_upgrade_status()
+            if status and status.get('state') == 'running' and not worker_alive(status):
+                status = dict(status, state='error', message='升级进程已中断，维护结束后将核对容器状态')
+        else:
+            try:
+                with runtime.docker_transaction():
+                    # A worker may have published its result since the first read.
+                    status = read_upgrade_status()
+                    if status and status.get('state') == 'running' and not worker_alive(status):
+                        try:
+                            recover_upgrade()
+                            message = '升级进程已中断，已核对并恢复未完成事务'
+                        except Exception as error:
+                            message = '升级进程已中断，事务等待恢复：' + str(error)
+                        status = dict(status, state='error', message=message)
+                        write_upgrade_status(status)
+            except runtime.DockerBusyError:
+                status = read_upgrade_status()
+    if task_id and (not status or status.get('taskId') != task_id):
+        return {'state': 'missing', 'taskId': task_id, 'message': '找不到该升级任务的结果，请核对容器状态'}
+    return public_upgrade_status(status) if status else {'state': 'idle'}
 
 
 def write_bulk_status(payload):
@@ -1255,13 +1256,23 @@ def dispatch(request):
     handler = ACTIONS.get(action)
     if not handler:
         raise ApiError("未知操作")
-    # One lock covers the full operation, including async children. Read/poll
-    # requests do not wait behind long pulls and upgrades.
-    with runtime.docker_transaction() if action in MUTATIONS else contextlib.nullcontext():
-        if action in MUTATIONS: recover_upgrade()
-        if action in {'image_pull', 'container_create', 'engine_action', 'container_action'}:
-            return queue_operation(action, request)
+    if action not in MUTATIONS:
         return handler(request)
+    # The worker inherits the lock. A repeated request may join the current
+    # user's upgrade while the lock continues to guard Docker mutations.
+    try:
+        with runtime.docker_transaction():
+            recover_upgrade()
+            if action in {'image_pull', 'container_create', 'engine_action', 'container_action'}:
+                return queue_operation(action, request)
+            return handler(request)
+    except runtime.DockerBusyError:
+        if action != 'container_upgrade':
+            raise
+        status = container_upgrade_status({}, readonly=True)
+        if status['state'] != 'running':
+            raise
+        return dict(status, accepted=status.get('target') == safe_target(request))
 
 
 def main():

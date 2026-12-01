@@ -2,7 +2,7 @@
   "plugin": "dockermanager",
   "name": "docker",
   "id": 19091,
-  "version": "1.1.60",
+  "version": "1.1.61",
   "tags": [
     "tool"
   ],
@@ -10,9 +10,9 @@
   "desc": "容器、镜像与存储卷管理",
   "developer": "daixu0502",
   "publisher": "Local",
-  "changelog": "维护期间可查看容器、镜像、磁盘与网络，公共恢复组件可清理中断事务留下的维护标记。",
+  "changelog": "容器升级持续显示进度，重复请求恢复已有任务；整理操作按钮并保留展开状态；容器详情分区展示基本信息、端口、网络和挂载。",
   "system": false,
-  "size": 240893,
+  "size": 256855,
   "port": "",
   "type": "standard",
   "forceupgrade": false,
