@@ -151,7 +151,25 @@
   background: var(--danger-soft);
   color: var(--danger);
 }
+[data-minas-plugin="dockermanager"].workbench-ui #page-containers > .resource-filters {
+  margin-bottom: 8px;
+}
+[data-minas-plugin="dockermanager"].workbench-ui #containerList.stack:not(.loading-row) {
+  padding: 0 14px;
+}
+[data-minas-plugin="dockermanager"].workbench-ui #containerList.stack > .workbench-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 0;
+}
+[data-minas-plugin="dockermanager"].workbench-ui #containerList.stack > .workbench-row + .workbench-row {
+  border-top: 1px solid var(--line);
+}
 [data-minas-plugin="dockermanager"].workbench-ui #containerList .resource-head {
+  align-items: center;
   justify-content: flex-start;
   gap: 10px;
 }
@@ -162,65 +180,39 @@
   flex-shrink: 0;
 }
 [data-minas-plugin="dockermanager"].workbench-ui #containerList .workbench-row-actions {
-  gap: 7px;
+  grid-column: 1;
+  grid-row: 2;
+  justify-content: flex-start;
+  max-width: 100%;
+  margin: 0;
+  gap: 6px;
 }
-[data-minas-plugin="dockermanager"].workbench-ui #containerList .workbench-row-actions button {
-  min-height: 34px;
-  padding: 5px 9px;
+[data-minas-plugin="dockermanager"].workbench-ui #containerList .workbench-row-actions > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 68px;
+  width: 68px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0 3px;
+  gap: 3px;
   white-space: nowrap;
 }
 [data-minas-plugin="dockermanager"].workbench-ui #containerList .upgrade-button {
-  min-width: 76px;
   background: var(--soft);
   border-color: var(--soft);
   color: var(--accent);
-}
-[data-minas-plugin="dockermanager"].workbench-ui #containerList .stop-button {
-  --button-focus: var(--warning);
-  background: var(--warning-soft);
-  border-color: var(--warning-soft);
-  color: var(--warning);
 }
 [data-minas-plugin="dockermanager"].workbench-ui #containerList .upgrade-button.button-loading:disabled {
   background: var(--soft) !important;
   border-color: var(--soft) !important;
   color: var(--accent) !important;
-  gap: 4px;
 }
-[data-minas-plugin="dockermanager"] #containerList .upgrade-button .button-spinner {
-  width: 12px;
-  height: 12px;
-  flex-basis: 12px;
-}
-[data-minas-plugin="dockermanager"].workbench-ui #containerList .workbench-more {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-[data-minas-plugin="dockermanager"].workbench-ui #containerList .workbench-more::after {
-  content: "";
-  width: 6px;
-  height: 6px;
-  margin-top: -3px;
-  border: solid currentColor;
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg);
-}
-[data-minas-plugin="dockermanager"].workbench-ui #containerList .workbench-more[aria-expanded="true"]::after {
-  margin-top: 3px;
-  transform: rotate(225deg);
-}
-[data-minas-plugin="dockermanager"].workbench-ui #containerList .workbench-more-body:not([hidden]) {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  gap: 5px;
-  padding: 6px;
-  border-radius: 8px;
-}
-[data-minas-plugin="dockermanager"].workbench-ui #containerList .workbench-more-body button {
-  min-width: 0;
-  padding-inline: 4px;
+[data-minas-plugin="dockermanager"] #containerList .button-spinner {
+  width: 10px;
+  height: 10px;
+  flex-basis: 10px;
 }
 [data-minas-plugin="dockermanager"].workbench-ui #containerList .workbench-row-actions button:hover:not(:disabled) {
   filter: none;
@@ -229,13 +221,15 @@
 [data-minas-plugin="dockermanager"].workbench-ui #containerList .workbench-row-actions button:active:not(:disabled) {
   filter: brightness(.93);
 }
-@container workbench-page (max-width: 400px) {
-  [data-minas-plugin="dockermanager"].workbench-ui #containerList .workbench-row-actions {
-    justify-content: flex-start;
+@container workbench-page (min-width: 760px) {
+  [data-minas-plugin="dockermanager"].workbench-ui #containerList.stack > .workbench-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 16px;
   }
-  [data-minas-plugin="dockermanager"].workbench-ui #containerList .workbench-more-body:not([hidden]) {
-    grid-auto-flow: row;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  [data-minas-plugin="dockermanager"].workbench-ui #containerList .workbench-row-actions {
+    grid-column: 2;
+    grid-row: 1;
+    justify-content: flex-end;
   }
 }
 

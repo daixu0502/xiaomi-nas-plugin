@@ -257,13 +257,13 @@ var document = window.XiaomiPluginClient.document;
       var actions = [];
       if (item.paused) actions.push('<button class="primary-button" data-container-op="unpause" data-target="' + escapeHtml(item.id) + '">继续</button>');
       else if (item.running) {
-        actions.push('<button class="action-button stop-button" data-container-op="stop" data-target="' + escapeHtml(item.id) + '">停止</button>');
+        actions.push('<button class="danger-button" data-container-op="stop" data-target="' + escapeHtml(item.id) + '">停止</button>');
         actions.push('<button class="action-button" data-container-op="restart" data-target="' + escapeHtml(item.id) + '">重启</button>');
         actions.push('<button class="action-button" data-container-op="pause" data-target="' + escapeHtml(item.id) + '">暂停</button>');
       } else actions.push('<button class="primary-button" data-container-op="start" data-target="' + escapeHtml(item.id) + '">启动</button>');
       actions.push('<button class="action-button upgrade-button" data-container-upgrade="' + escapeHtml(item.id) + '" data-name="' + escapeHtml(item.name) + '" data-image="' + escapeHtml(item.image) + '">升级</button>');
-      actions.push('<button class="action-button" data-container-logs="' + escapeHtml(item.id) + '" data-name="' + escapeHtml(item.name) + '">日志</button>');
       actions.push('<button class="action-button" data-container-inspect="' + escapeHtml(item.id) + '" data-name="' + escapeHtml(item.name) + '">详情</button>');
+      actions.push('<button class="action-button" data-container-logs="' + escapeHtml(item.id) + '" data-name="' + escapeHtml(item.name) + '">日志</button>');
       actions.push('<button class="danger-button" data-container-remove="' + escapeHtml(item.id) + '" data-name="' + escapeHtml(item.name) + '" data-running="' + item.running + '">删除</button>');
       var markup = '<div class="resource-head"><div class="resource-title"><h3>' + escapeHtml(item.name || item.id) +
         '</h3></div><div class="container-row-state"><span class="badge ' + escapeHtml(item.state) +
@@ -272,27 +272,29 @@ var document = window.XiaomiPluginClient.document;
       var key = item.name || item.id;
       var previous = containerRows.get(key);
       var card = previous && previous.element;
+      var focusButton = null;
       if (!previous || previous.markup !== markup) {
-        var oldToggle = card && card.querySelector('.workbench-more');
-        var restoreFocus = card && card.querySelector('button:focus');
+        var focused = card && card.querySelector('button:focus');
         var next = document.createElement('article');
         next.className = 'resource-card';
         next.innerHTML = markup;
-        var controls = next.querySelector('.resource-actions');
-        window.XiaomiPluginWorkbench.actionsMenu(controls, function (button) {
-          return button.hasAttribute('data-container-inspect') || button.hasAttribute('data-container-upgrade') ||
-            ['start', 'stop', 'unpause'].includes(button.dataset.containerOp);
-        });
-        var toggle = controls.querySelector('.workbench-more');
-        toggle.className = 'action-button workbench-more';
-        if (oldToggle && oldToggle.getAttribute('aria-expanded') === 'true') toggle.click();
         window.XiaomiPluginWorkbench.alignRow(next, '.resource-head', '.resource-actions');
+        if (focused) {
+          var actionAttribute = focused.getAttributeNames().find(function (name) { return name.startsWith('data-container-'); });
+          if (actionAttribute) {
+            var selector = '[' + actionAttribute + ']';
+            if (focused.dataset.containerOp) {
+              focusButton = next.querySelector('[data-container-op="' + focused.dataset.containerOp + '"]');
+            }
+            focusButton = focusButton || next.querySelector(selector);
+          }
+        }
         if (card) card.replaceWith(next);
         card = next;
         containerRows.set(key, { element: card, markup: markup });
       }
       if (container.children[index] !== card) container.insertBefore(card, container.children[index] || null);
-      if (restoreFocus) toggle.focus({ preventScroll: true });
+      if (focusButton) focusButton.focus({ preventScroll: true });
     });
     updateUpgradeButtons();
   }
