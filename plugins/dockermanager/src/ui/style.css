@@ -139,17 +139,70 @@
 [data-minas-plugin="dockermanager"] .filter-bar{flex-wrap: wrap;}
 [data-minas-plugin="dockermanager"] .filter{border-color: var(--line); color: var(--text); background: var(--surface-solid);}
 [data-minas-plugin="dockermanager"] .filter.active{border-color: var(--blue-dark); color: var(--blue-dark); background: rgb(223, 243, 252);}
-[data-minas-plugin="dockermanager"] .upgrade-status {
-  margin: 12px 0;
-  padding: 9px 12px;
-  border-radius: 8px;
-  overflow-wrap: anywhere;
-  background: var(--soft);
-  color: var(--text);
+[data-minas-plugin="dockermanager"] .docker-task-card {
+  min-width: 0;
+  margin: 0 0 16px;
+  padding: 15px 17px;
+  border: 1px solid var(--line);
+  border-radius: var(--card-radius);
+  background: var(--surface);
 }
-[data-minas-plugin="dockermanager"] .upgrade-status:is([data-state="error"], [data-state="missing"]) {
-  background: var(--danger-soft);
+[data-minas-plugin="dockermanager"] .docker-task-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px 12px;
+}
+[data-minas-plugin="dockermanager"] .docker-task-heading strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+[data-minas-plugin="dockermanager"] .docker-task-heading span {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+[data-minas-plugin="dockermanager"] .docker-task-card p {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+[data-minas-plugin="dockermanager"] .docker-task-card:is([data-state="error"], [data-state="missing"]) p {
   color: var(--danger);
+}
+[data-minas-plugin="dockermanager"] .docker-task-card progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin: 10px 0;
+  border: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  accent-color: var(--accent);
+}
+[data-minas-plugin="dockermanager"] .docker-task-card progress::-webkit-progress-bar {
+  background: var(--line);
+  border-radius: 8px;
+}
+[data-minas-plugin="dockermanager"] .docker-task-card progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 8px;
+}
+[data-minas-plugin="dockermanager"] .docker-task-card progress::-moz-progress-bar {
+  background: var(--accent);
+  border-radius: 8px;
+}
+[data-minas-plugin="dockermanager"] .docker-task-card progress:indeterminate {
+  appearance: none;
+  background: var(--line);
+}
+[data-minas-plugin="dockermanager"] .docker-task-card progress:indeterminate::-webkit-progress-bar {
+  background: linear-gradient(var(--accent), var(--accent)) 0 0 / 28% 100% no-repeat var(--line);
+  animation: docker-task-indeterminate 1.5s ease-in-out infinite alternate;
+}
+@keyframes docker-task-indeterminate {
+  to { background-position: 100% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-minas-plugin="dockermanager"] .docker-task-card progress:indeterminate::-webkit-progress-bar { animation: none; }
 }
 [data-minas-plugin="dockermanager"].workbench-ui .shell > .plugin-header {
   margin-bottom: 8px;
@@ -486,7 +539,7 @@
 }
 [data-minas-plugin="dockermanager"] #containerDetailsUpgradeStatus {
   flex-shrink: 0;
-  max-height: 6em;
+  max-height: min(172px, 28vh);
   margin: 8px 12px 0;
   overflow: auto;
 }

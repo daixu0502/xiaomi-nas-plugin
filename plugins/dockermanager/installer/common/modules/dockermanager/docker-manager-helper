@@ -946,13 +946,15 @@ def container_bulk_action(request):
 
 
 def container_bulk_status(request, readonly=False):
-    task_id = required_text(request, "taskId", 80)
+    task_id = required_text(request, "taskId", 80) if request.get('taskId') else None
     status = read_bulk_status()
-    if not status or status.get("taskId") != task_id:
+    if task_id and (not status or status.get("taskId") != task_id):
         raise ApiError("未找到批量操作任务")
+    if not status:
+        return {'state': 'idle'}
     if status.get("state") == "running" and not worker_alive(status):
         status.update({"state": "error", "message": "批量操作进程意外结束"})
-        if not readonly:
+        if task_id and not readonly:
             write_bulk_status(status)
     return {key: value for key, value in status.items() if key not in ('pid', 'processStart')}
 

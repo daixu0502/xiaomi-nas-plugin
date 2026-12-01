@@ -431,21 +431,58 @@ var document = window.XiaomiPluginClient.document;
     });
   }
   function runContainerAction(button, target, operation) {
-    var inline = ['start', 'stop', 'restart'].indexOf(operation) >= 0;
-    var progressLabels = { start: '启动中', stop: '停止中', restart: '重启中' };
-    if (inline) setButtonLoading(button, true, progressLabels[operation]);
-    else setBusy(true, '正在执行容器操作…');
+    var progressLabels = { start: '启动中', stop: '停止中', restart: '重启中', pause: '暂停中', unpause: '继续中' };
+    setButtonLoading(button, true, progressLabels[operation]);
     submitOperation('container_action', { target: target, operation: operation }).then(function (data) {
       showToast(data.message || '操作完成'); return loadContainers();
     }).catch(function (error) { showToast(error.message, true); }).finally(function () {
-      if (inline) setButtonLoading(button, false);
-      else setBusy(false);
+      setButtonLoading(button, false);
     });
   }
   function upgradeMatches(task, target, name) {
     if (!task) return false;
     if (task.name && name) return task.name === name;
     return task.target === target || task.target === name;
+  }
+
+  var upgradeStages = {
+    queued: ['准备中', 10], pull: ['拉取镜像', 25], stop: ['停止旧容器', 50],
+    create: ['重建容器', 70], start: ['启动验证', 90]
+  };
+
+  function renderTaskCard(id, task) {
+    var panel = byId(id);
+    if (!task) {
+      panel.hidden = true;
+      delete panel.dataset.state;
+      return;
+    }
+    if (!panel.firstElementChild) {
+      panel.innerHTML = '<div class="docker-task-heading"><strong></strong><span></span></div>' +
+        '<progress max="100" aria-label="任务阶段进度"></progress>' +
+        '<p><span role="status"></span><span class="docker-task-elapsed" aria-hidden="true"></span></p>';
+    }
+    var running = task.state === 'running';
+    var phase = task.phase;
+    var label = running ? (phase ? phase[0] : '进行中') : task.state === 'success' ? '完成' : task.state === 'missing' ? '待确认' : '失败';
+    var value = running && !phase ? null : task.state === 'success' ? 100 : phase ? phase[1] : 0;
+    var progress = panel.querySelector('progress');
+    if (value === null) progress.removeAttribute('value');
+    else progress.value = value;
+    progress.setAttribute('aria-valuetext', label);
+    panel.querySelector('strong').textContent = task.title;
+    panel.querySelector('.docker-task-heading span').textContent = label;
+    var message = panel.querySelector('[role="status"]');
+    if (message.textContent !== task.message) message.textContent = task.message || label;
+    var started = task.startedAt || Number(String(task.taskId || '').split('-')[0]);
+    var ended = !running && (typeof task.updatedAt === 'number' ? task.updatedAt * 1000 : Date.parse(task.updatedAt));
+    panel.querySelector('.docker-task-elapsed').textContent = started > 1e12 ? ' · ' + Math.max(0, Math.round(((ended || Date.now()) - started) / 1000)) + ' 秒' : '';
+    panel.dataset.state = task.state;
+    panel.hidden = false;
+  }
+
+  function upgradeProgress(task, showName) {
+    return Object.assign({}, task, { title: '升级容器' + (showName && task.name ? ' · ' + task.name : ''), phase: upgradeStages[task.stage] });
   }
 
   function updateUpgradeIndicators() {
@@ -462,26 +499,23 @@ var document = window.XiaomiPluginClient.document;
     button.disabled = Boolean(activeUpgrade || detailContainer.refreshing);
     if (upgrading) button.setAttribute('aria-busy', 'true');
     else button.removeAttribute('aria-busy');
-    var status = byId('containerDetailsUpgradeStatus');
     var task = upgradeMatches(lastUpgrade, detailContainer.target, detailContainer.name) ? lastUpgrade : null;
-    var message = task ? task.message : activeUpgrade ? '另一个容器正在升级，请等待完成' : '';
-    status.dataset.state = task ? task.state : '';
-    if (status.textContent !== message) status.textContent = message;
-    status.hidden = !message;
+    if (task) renderTaskCard('containerDetailsUpgradeStatus', upgradeProgress(task, false));
+    else renderTaskCard('containerDetailsUpgradeStatus', activeUpgrade && Object.assign(upgradeProgress(activeUpgrade, true), {
+      message: '另一个容器正在升级，请等待完成'
+    }));
   }
 
   function renderUpgrade(task) {
     lastUpgrade = task;
-    var status = byId('upgradeStatus');
-    var message = task.state === 'running' && task.name ? task.name + ' · ' + task.message : task.message;
-    status.dataset.state = task.state;
-    if (status.textContent !== message) status.textContent = message;
-    status.hidden = false;
+    if (task.state === 'running' && byId('operationStatus').dataset.state !== 'running') renderTaskCard('operationStatus', null);
+    renderTaskCard('upgradeStatus', upgradeProgress(task, true));
     updateUpgradeIndicators();
   }
 
   function finishUpgrade(result) {
-    result = Object.assign({ target: activeUpgrade.target, name: activeUpgrade.name }, result);
+    result = Object.assign({ target: activeUpgrade.target, name: activeUpgrade.name, taskId: activeUpgrade.taskId,
+      startedAt: activeUpgrade.startedAt, stage: activeUpgrade.stage }, result);
     activeUpgrade = null;
     renderUpgrade(result);
     showToast(result.message, result.state !== 'success');
@@ -532,9 +566,10 @@ var document = window.XiaomiPluginClient.document;
         window.XiaomiPluginClient.setTimer(resumeContainerUpgrade, 3500);
         return;
       }
-      if (task.state === 'running') activeUpgrade = task;
+      if (task.state !== 'running') return;
+      activeUpgrade = task;
       renderUpgrade(task);
-      if (activeUpgrade) scheduleUpgradePoll(task, 1800);
+      scheduleUpgradePoll(task, 1800);
     }).catch(function () {
       if (!statsDisposed && !activeUpgrade) window.XiaomiPluginClient.setTimer(resumeContainerUpgrade, 3500);
     });
@@ -552,7 +587,7 @@ var document = window.XiaomiPluginClient.document;
       false,
       function () {
         if (activeUpgrade) return;
-        var task = { state: 'running', target: target, name: name, message: '正在准备升级…', checks: 0 };
+        var task = { state: 'running', target: target, name: name, stage: 'queued', message: '正在准备升级…', checks: 0, startedAt: Date.now() };
         activeUpgrade = task;
         renderUpgrade(task);
         api('container_upgrade', { target: target }).then(function (data) {
@@ -603,23 +638,10 @@ var document = window.XiaomiPluginClient.document;
     var group = ['startAllContainersButton', 'restartAllContainersButton', 'stopAllContainersButton'];
     showConfirm(copy.title, copy.message, copy.button, copy.danger, function () {
       setControlGroupLoading(group, button, true, copy.button.replace('全部', '') + '中');
-      api('container_bulk_action', { operation: operation }).then(function (data) {
-        if (!data.accepted || !data.taskId) return data;
-        return waitForBulkContainerTask(data.taskId, Date.now());
-      }).then(function (data) {
+      submitOperation('container_bulk_action', { operation: operation }).then(function (data) {
         showToast(data.message || '操作完成'); return loadContainers();
       }).catch(function (error) { showToast(error.message, true); }).finally(function () {
         setControlGroupLoading(group, button, false);
-      });
-    });
-  }
-  function waitForBulkContainerTask(taskId, startedAt) {
-    return api('container_bulk_status', { taskId: taskId }).then(function (data) {
-      if (data.state === 'success') return data;
-      if (data.state === 'error') throw new Error(data.message || '批量操作失败');
-      if (Date.now() - startedAt > 360000) throw new Error('批量操作仍在后台进行，请稍后刷新容器列表');
-      return new Promise(function (resolve, reject) {
-        window.XiaomiPluginClient.setTimer(function () { waitForBulkContainerTask(taskId, startedAt).then(resolve, reject); }, 1500);
       });
     });
   }
@@ -627,10 +649,10 @@ var document = window.XiaomiPluginClient.document;
     var name = button.getAttribute('data-name');
     var running = button.getAttribute('data-running') === 'true';
     showConfirm('删除容器', '确定删除容器“' + name + '”吗？\n不会自动删除镜像和命名存储卷。', '删除', true, function () {
-      setBusy(true, '正在删除容器…');
+      setButtonLoading(button, true, '删除中');
       submitOperation('container_action', { target: button.getAttribute('data-container-remove'), operation: 'remove', force: running, volumes: false }).then(function () {
         showToast('容器已删除'); return loadContainers();
-      }).catch(function (error) { showToast(error.message, true); }).finally(function () { setBusy(false); });
+      }).catch(function (error) { showToast(error.message, true); }).finally(function () { setButtonLoading(button, false); });
     });
   }
 
@@ -822,12 +844,19 @@ var document = window.XiaomiPluginClient.document;
     }));
   }
   function pullImage() {
-    var image = byId('pullImage').value.trim();
+    var input = byId('pullImage');
+    var image = input.value.trim();
+    var button = byId('pullImageButton');
+    if (button.disabled) return;
     if (!image) return showToast('请输入镜像名称', true);
-    setBusy(true, '正在拉取镜像，这可能需要几分钟…');
+    input.disabled = true;
+    setButtonLoading(button, true, '拉取中');
     submitOperation('image_pull', { image: image }).then(function (data) {
-      byId('pullImage').value = ''; showToast(data.message || '镜像拉取完成'); return loadImages();
-    }).catch(function (error) { showToast(error.message, true); }).finally(function () { setBusy(false); });
+      input.value = ''; showToast(data.message || '镜像拉取完成'); return loadImages();
+    }).catch(function (error) { showToast(error.message, true); }).finally(function () {
+      input.disabled = false;
+      setButtonLoading(button, false);
+    });
   }
   function removeImage(button) {
     showConfirm('删除镜像', '确定删除镜像“' + button.getAttribute('data-name') + '”吗？\n正在被容器使用的镜像不会被删除。', '删除', true, function () {
@@ -957,6 +986,8 @@ var document = window.XiaomiPluginClient.document;
   }
   function createContainer() {
     var image = byId('containerImage').value.trim();
+    var button = byId('createContainerButton');
+    if (button.disabled) return;
     if (!image) return showToast('镜像为必填项', true);
     var payload = {
       name: byId('containerName').value.trim(), image: image,
@@ -966,12 +997,19 @@ var document = window.XiaomiPluginClient.document;
       pull: byId('containerPull').checked, start: byId('containerStart').checked,
       readOnly: byId('containerReadOnly').checked
     };
-    setBusy(true, payload.pull ? '正在准备镜像并创建容器…' : '正在创建容器…');
-    submitOperation('container_create', payload).then(function (data) {
-      closeModals(); showToast(data.message || '容器已创建');
+    byId('openCreateContainer').disabled = true;
+    setButtonLoading(button, true, '创建中');
+    submitOperation('container_create', payload, function () {
+      if (!byId('createContainerModal').hidden) closeModals();
+    }).then(function (data) {
+      if (!byId('createContainerModal').hidden) closeModals();
+      showToast(data.message || '容器已创建');
       ['containerName', 'containerImage', 'containerPorts', 'containerVolumes', 'containerEnv', 'containerCommand'].forEach(function (id) { byId(id).value = ''; });
       return loadContainers();
-    }).catch(function (error) { showToast(error.message, true); }).finally(function () { setBusy(false); });
+    }).catch(function (error) { showToast(error.message, true); }).finally(function () {
+      byId('openCreateContainer').disabled = false;
+      setButtonLoading(button, false);
+    });
   }
 
   Object.keys(resourceTables).forEach(initResourceTable);
@@ -1054,38 +1092,78 @@ var document = window.XiaomiPluginClient.document;
   }, { passive: true });
 
   var statsTimer=null,statsBusy=false,statsDisposed=false;
+  var visibilityDocument = document.documentElement.ownerDocument || document;
+  var operationTitles = { image_pull: '拉取镜像', container_create: '创建容器', engine_action: 'Docker 服务操作',
+    container_action: '容器操作', container_bulk_action: '批量容器操作' };
+  var operationVerbs = { start: '启动', stop: '停止', restart: '重启', pause: '暂停', unpause: '继续', remove: '删除' };
+
+  function operationTitle(action, verb) {
+    if (!operationVerbs[verb]) return operationTitles[action] || 'Docker 后台操作';
+    var resource = action === 'engine_action' ? ' Docker' : action === 'container_bulk_action' ? '全部容器' : '容器';
+    return operationVerbs[verb] + resource;
+  }
+
   function renderOperation(task) {
-    var status=byId('operationStatus');status.hidden=task.state==='idle';
-    status.textContent='最近操作：'+(task.message||'')+(task.updatedAt?' · '+formatDate(task.updatedAt*1000):'');
+    if (task.state === 'running' && !activeUpgrade) renderTaskCard('upgradeStatus', null);
+    renderTaskCard('operationStatus', task);
   }
-  function waitForOperation(taskId) {
-    return api('docker_operation_status', {taskId:taskId}).then(function(task) {
-      renderOperation(task);
-      if(task.state==='success')return task.result||{message:task.message};
-      if(task.state==='error')throw new Error(task.message||'后台操作失败');
-      if(task.state!=='running')throw new Error('后台记录不可用，请核对实际结果后再操作');
-      if(!byId('busy').hidden)byId('busyText').textContent=task.message+'，关闭页面后仍会继续';
-      return new Promise(function(resolve,reject) {
-        window.XiaomiPluginClient.setTimer(function(){waitForOperation(taskId).then(resolve,reject);},1800);
+  function waitForOperation(task, statusAction) {
+    function pollAgain(delay) {
+      return new Promise(function (resolve, reject) {
+        window.XiaomiPluginClient.setTimer(function () { waitForOperation(task, statusAction).then(resolve, reject); }, delay);
       });
-    });
-  }
-  function submitOperation(action,payload) {
-    return api(action,payload).then(function(result) {
-      return result.accepted&&result.taskId?waitForOperation(result.taskId):result;
-    });
-  }
-  function resumeOperation() {
-    return api('docker_operation_status',{}).then(function(task) {
-      renderOperation(task);
-      if(task.state==='running') {
-        setBusy(true,task.message);
-        return waitForOperation(task.taskId).then(function(result) {
-          showToast(result.message||'后台操作已完成');return Promise.all([loadOverview(),loadContainers()]);
-        }).finally(function(){setBusy(false);});
+    }
+    return api(statusAction, { taskId: task.taskId }).catch(function (error) {
+      if (statsDisposed) throw error;
+      if (error.rejected) {
+        renderOperation(Object.assign({}, task, { state: 'missing', message: error.message }));
+        throw error;
       }
-      if(task.state==='error')showToast(task.message,true);
-    }).catch(function(error){if(!statsDisposed)showToast(error.message,true);});
+      if (error.code !== 'REQUEST_CANCELLED') {
+        task.message = '暂时无法读取进度，正在重新连接…';
+        renderOperation(task);
+      }
+      return null;
+    }).then(function (status) {
+      if (!status) return pollAgain(3500);
+      if (status.state === 'maintenance') {
+        task.message = status.message;
+        renderOperation(task);
+        return pollAgain(3500);
+      }
+      Object.assign(task, status);
+      renderOperation(task);
+      if (task.state === 'success') return task.result || task;
+      if (task.state === 'error') throw new Error(task.message || '后台操作失败');
+      if (task.state !== 'running') throw new Error('后台记录不可用，请核对实际结果后再操作');
+      return pollAgain(1800);
+    });
+  }
+  function submitOperation(action, payload, onAccepted) {
+    return api(action, payload).then(function (result) {
+      if (!result.accepted || !result.taskId) return result;
+      if (onAccepted) onAccepted();
+      var statusAction = action === 'container_bulk_action' ? 'container_bulk_status' : 'docker_operation_status';
+      var task = Object.assign({ state: 'running', title: operationTitle(action, payload.operation) }, result);
+      renderOperation(task);
+      return waitForOperation(task, statusAction);
+    });
+  }
+  function resumeOperation(statusAction) {
+    return api(statusAction, {}).then(function (task) {
+      if (statsDisposed) return;
+      if (task.state === 'maintenance') {
+        window.XiaomiPluginClient.setTimer(function () { resumeOperation(statusAction); }, 3500);
+        return;
+      }
+      if (task.state !== 'running' || !task.taskId) return;
+      task.title = operationTitle(statusAction === 'container_bulk_status' ? 'container_bulk_action' : task.action, task.operation);
+      renderOperation(task);
+      return waitForOperation(task, statusAction).then(function (result) {
+        showToast(result.message || '后台操作已完成');
+        return Promise.all([loadOverview(), switchPage(state.page)]);
+      }).catch(function (error) { if (!statsDisposed) showToast(error.message, true); });
+    }).catch(function () { /* Status lookups can be unavailable on older helpers. */ });
   }
   function memoryBytes(text) {var m=String(text||'').trim().match(/^([\d.]+)\s*([kmgt]?i?b)/i);if(!m)return 0;var unit=m[2].toLowerCase(),index='kmgt'.indexOf(unit[0])+1;return Number(m[1])*Math.pow(unit.includes('i')?1024:1000,index);}
   function loadContainerStats() {
@@ -1096,11 +1174,26 @@ var document = window.XiaomiPluginClient.document;
       byId('statsNote').textContent='当前 '+rows.length+' 个运行容器 · 每 10 秒更新 · '+new Date().toLocaleTimeString();
     }).catch(function(){byId('containerCpu').textContent='—';byId('containerMemory').textContent='—';byId('statsNote').textContent='资源采样暂不可用，可稍后刷新';}).finally(function(){statsBusy=false;if(!statsDisposed&&state.page==='containers')statsTimer=window.XiaomiPluginClient.setTimer(loadContainers,10000);});
   }
-  function disposeStats(){statsDisposed=true;window.XiaomiPluginClient.clearTimer(statsTimer);}
+  function visibilityChanged() {
+    if (byId('operationStatus').dataset.state !== 'running') renderTaskCard('operationStatus', null);
+    if (lastUpgrade && !activeUpgrade) {
+      lastUpgrade = null;
+      renderTaskCard('upgradeStatus', null);
+      updateUpgradeIndicators();
+    }
+    if (visibilityDocument.hidden) window.XiaomiPluginClient.clearTimer(statsTimer);
+    else loadContainerStats();
+  }
+  function disposeStats() {
+    statsDisposed = true;
+    window.XiaomiPluginClient.clearTimer(statsTimer);
+    visibilityDocument.removeEventListener('visibilitychange', visibilityChanged);
+  }
   window.addEventListener('pagehide',disposeStats);window.addEventListener('unmount',disposeStats);
-  document.addEventListener('visibilitychange',function(){if(document.hidden)window.XiaomiPluginClient.clearTimer(statsTimer);else loadContainerStats();});
+  visibilityDocument.addEventListener('visibilitychange', visibilityChanged);
   loadOverview();
   loadContainers();
-  resumeOperation();
+  resumeOperation('docker_operation_status');
+  resumeOperation('container_bulk_status');
   resumeContainerUpgrade();
 }());

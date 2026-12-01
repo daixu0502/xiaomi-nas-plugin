@@ -29,6 +29,7 @@ var document = window.XiaomiPluginClient.document;
   function queueUpdateTimer(fn,delay){var timer=window.XiaomiPluginClient.setTimer(function(){updateTimers=updateTimers.filter(function(v){return v!==timer;});fn();},delay);updateTimers.push(timer);}
   var updatePageClosed = false;
   var savedUpdateButtons = [];
+  var updateVisibilityDocument = document.documentElement.ownerDocument || document;
 
   function updateTaskBusy() { return Boolean(currentUpdateTask && /^(queued|running)$/.test(currentUpdateTask.status)); }
 
@@ -68,10 +69,16 @@ var document = window.XiaomiPluginClient.document;
     if (updateTaskBusy()) savedUpdateButtons.forEach(function (entry) { if (!entry.button.disabled) entry.button.disabled = true; });
   });
   updateButtonObserver.observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['disabled'] });
-  window.addEventListener('unmount', function () {
+  function hideFinishedUpdate() {
+    if (currentUpdateTask && !updateTaskBusy()) renderUpdateTask(null);
+  }
+  function disposeUpdateView() {
     updatePageClosed = true; updateTimers.forEach(clearTimeout); updateButtonObserver.disconnect();
-  }, { once: true });
-  window.addEventListener('pagehide',function(){updatePageClosed=true;updateTimers.forEach(clearTimeout);updateButtonObserver.disconnect();},{once:true});
+    updateVisibilityDocument.removeEventListener('visibilitychange', hideFinishedUpdate);
+  }
+  updateVisibilityDocument.addEventListener('visibilitychange', hideFinishedUpdate);
+  window.addEventListener('unmount', disposeUpdateView, { once: true });
+  window.addEventListener('pagehide', disposeUpdateView, { once: true });
 
   function monitorUpdateTask(task) {
     if (updateMonitors[task.id]) return updateMonitors[task.id];
@@ -104,12 +111,10 @@ var document = window.XiaomiPluginClient.document;
 
   function loadUpdateTask() {
     return request('update_task_status').then(function (packet) {
-      if (!packet.task) return;
-      if (/^(queued|running)$/.test(packet.task.status)) {
-        monitorUpdateTask(packet.task).then(function () {
-          refreshPageData(); loadStatus(false);
-        }).catch(function (error) { toast(error.message, true); });
-      } else renderUpdateTask(packet.task);
+      if (updatePageClosed || currentUpdateTask || !packet.task || !/^(queued|running)$/.test(packet.task.status)) return;
+      monitorUpdateTask(packet.task).then(function () {
+        refreshPageData(); loadStatus(false);
+      }).catch(function (error) { toast(error.message, true); });
     }).catch(function () { /* Old versions or a disconnected page may not expose jobs yet. */ });
   }
 

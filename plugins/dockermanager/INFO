@@ -2,7 +2,7 @@
   "plugin": "dockermanager",
   "name": "docker",
   "id": 19091,
-  "version": "1.1.63",
+  "version": "1.1.64",
   "tags": [
     "tool"
   ],
@@ -10,9 +10,9 @@
   "desc": "容器、镜像与存储卷管理",
   "developer": "daixu0502",
   "publisher": "Local",
-  "changelog": "容器、镜像、网络和存储卷采用统一资源表格，支持搜索、列排序和分页。容器升级与日志移入详情，列表保留升级中状态。",
+  "changelog": "用统一进度卡显示容器升级阶段和 Docker 后台操作；重新打开只恢复在运行的任务，已结束的状态不再重复展示。",
   "system": false,
-  "size": 277714,
+  "size": 283604,
   "port": "",
   "type": "standard",
   "forceupgrade": false,
