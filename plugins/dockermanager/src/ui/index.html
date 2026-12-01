@@ -9,19 +9,16 @@
   <meta name="theme-color" content="#eef1f5" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#171a20" media="(prefers-color-scheme: dark)">
   <title>docker</title>
-  <link rel="stylesheet" href="style.css?v=1.1.62&amp;ui=image-filter">
-  <link rel="stylesheet" href="palette.css?v=1.1.62&amp;ui=compact-metrics-20260930">
+  <link rel="stylesheet" href="style.css?v=1.1.63&amp;ui=image-filter">
+  <link rel="stylesheet" href="palette.css?v=1.1.63&amp;ui=compact-metrics-20260930">
 </head>
 <body><div data-minas-plugin="dockermanager"><div class="minas-plugin-body">
   <main id="shell" class="shell">
     <header class="topbar plugin-header">
-      <div>
-        <div class="eyebrow">XIAOMI SMART STORAGE</div>
-        <h1>docker</h1>
-      </div>
+      <h1>Docker</h1>
       <button id="refreshButton" class="icon-button refresh-control" type="button" aria-label="刷新" title="刷新"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66L20 9 M20 4v5h-5"/></svg></button>
     </header>
-<section class="plugin-status"><div class="status-main"><span id="engineBadge" class="status-pill neutral"><i></i>检查中</span><h2 class="status-title">Docker 引擎</h2></div><p id="engineSubtitle" class="status-description">正在读取设备信息…</p></section>
+    <section class="plugin-status docker-engine-status" aria-label="Docker 引擎"><div class="status-main"><span id="engineBadge" class="status-pill neutral"><i></i>检查中</span></div><p id="engineSubtitle" class="status-description">正在读取设备信息…</p></section>
 
     <p id="operationStatus" class="note" role="status" aria-live="polite" hidden></p>
     <p id="upgradeStatus" class="note upgrade-status" role="status" aria-live="polite" hidden></p>
@@ -47,58 +44,82 @@
       </article>
     </section>
 
-    <section id="page-containers" class="page active" aria-label="容器"><div class="metric-grid">
+    <section id="page-containers" class="page active" aria-label="容器">
+      <section class="docker-resource-panel" aria-labelledby="containersTitle">
+        <header class="docker-resource-header">
+          <div class="docker-resource-heading"><h2 id="containersTitle">容器</h2><p id="containerSummary">正在读取容器…</p></div>
+          <input id="containersSearch" class="docker-search" type="search" aria-label="搜索容器" placeholder="搜索名称或镜像" autocomplete="off">
+          <button id="openCreateContainer" class="primary-button" type="button">＋ 创建容器</button>
+        </header>
+        <div class="docker-resource-tools">
+          <div class="filter-bar" role="group" aria-label="容器状态">
+            <button type="button" class="filter active" data-filter="all" aria-pressed="true">全部</button>
+            <button type="button" class="filter" data-filter="running" aria-pressed="false">运行中</button>
+            <button type="button" class="filter" data-filter="stopped" aria-pressed="false">已停止</button>
+          </div>
+          <div class="docker-resource-actions" role="group" aria-label="全部容器操作">
+            <button id="startAllContainersButton" class="action-button" type="button">启动全部</button>
+            <button id="restartAllContainersButton" class="action-button" type="button">重启全部</button>
+            <button id="stopAllContainersButton" class="danger-button" type="button">停止全部</button>
+          </div>
+        </div>
+        <div id="containersTable" class="docker-table"></div>
+      </section>
+      <div class="metric-grid" aria-label="Docker 资源概览">
         <button class="metric-card" data-go="containers"><span>运行中</span><strong id="runningMetric">—</strong></button>
         <button class="metric-card" data-go="containers"><span>已停止</span><strong id="stoppedMetric">—</strong></button>
         <button class="metric-card" data-go="images"><span>镜像</span><strong id="imageMetric">—</strong></button>
         <button class="metric-card" data-go="volumes"><span>存储卷</span><strong id="volumeMetric">—</strong></button>
-      <article class="metric"><span>容器 CPU 合计</span><strong id="containerCpu">—</strong></article><article class="metric"><span>容器内存合计</span><strong id="containerMemory">—</strong></article></div>
-      <div class="section-heading section-toolbar">
-        <div><h2>容器</h2><p id="containerSummary">读取容器中…</p></div>
-        <button id="openCreateContainer" class="primary-button" type="button">＋ 创建</button>
+        <article class="metric"><span>容器 CPU 合计</span><strong id="containerCpu">—</strong></article>
+        <article class="metric"><span>容器内存合计</span><strong id="containerMemory">—</strong></article>
       </div>
-      <article class="panel compact bulk-panel">
-        <div class="panel-heading"><div><h3>全部容器</h3></div></div>
-        <div class="control-grid">
-          <button id="startAllContainersButton" class="primary-button" type="button">启动全部</button>
-          <button id="restartAllContainersButton" class="action-button" type="button">重启全部</button>
-          <button id="stopAllContainersButton" class="danger-button" type="button">停止全部</button>
-        </div>
-      </article>
-      <div class="workbench-toolbar resource-filters"><p id="statsNote" class="note" role="status">正在采样容器资源…</p><div class="filter-bar">
-        <button class="filter active" data-filter="all">全部</button>
-        <button class="filter" data-filter="running">运行中</button>
-        <button class="filter" data-filter="stopped">已停止</button>
-      </div>
-      </div><div id="containerList" class="stack loading-row workbench-list-surface">正在读取…</div>
+      <p id="statsNote" class="note docker-sampling-note" role="status">正在采样容器资源…</p>
     </section>
 
     <section id="page-images" class="page" aria-label="镜像">
-      <div class="section-heading section-toolbar"><div><h2>镜像</h2><p id="imageSummary">读取镜像中…</p></div><label class="check-row image-filter"><input id="showIntermediateImages" type="checkbox"><span>显示构建中间镜像</span></label></div>
-      <article class="panel compact">
-        <label class="field-label" for="pullImage">拉取镜像</label>
-        <div class="inline-form">
-          <input id="pullImage" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="例如 nginx:latest">
-          <button id="pullImageButton" class="primary-button" type="button">拉取</button>
+      <section class="docker-resource-panel" aria-labelledby="imagesTitle">
+        <header class="docker-resource-header">
+          <div class="docker-resource-heading"><h2 id="imagesTitle">镜像</h2><p id="imageSummary">正在读取镜像…</p></div>
+          <input id="imagesSearch" class="docker-search" type="search" aria-label="搜索镜像" placeholder="搜索仓库、标签或 ID" autocomplete="off">
+        </header>
+        <div class="docker-resource-tools">
+          <label class="check-row image-filter"><input id="showIntermediateImages" type="checkbox"><span>显示构建中间镜像</span></label>
+          <div class="docker-inline-form">
+            <input id="pullImage" type="text" aria-label="要拉取的镜像" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="例如 nginx:latest">
+            <button id="pullImageButton" class="primary-button" type="button">拉取镜像</button>
+          </div>
         </div>
-      </article>
-      <div id="imageList" class="stack loading-row">正在读取…</div>
+        <div id="imagesTable" class="docker-table"></div>
+      </section>
     </section>
 
     <section id="page-volumes" class="page" aria-label="存储卷">
-      <div class="section-heading section-toolbar"><div><h2>存储卷</h2><p id="volumeSummary">读取存储卷中…</p></div></div>
-      <article class="panel compact">
-        <label class="field-label" for="volumeName">创建存储卷</label>
-        <div class="inline-form">
-          <input id="volumeName" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="例如 app-data">
-          <button id="createVolumeButton" class="primary-button" type="button">创建</button>
+      <section class="docker-resource-panel" aria-labelledby="volumesTitle">
+        <header class="docker-resource-header">
+          <div class="docker-resource-heading"><h2 id="volumesTitle">存储卷</h2><p id="volumeSummary">正在读取存储卷…</p></div>
+          <input id="volumesSearch" class="docker-search" type="search" aria-label="搜索存储卷" placeholder="搜索名称或挂载路径" autocomplete="off">
+        </header>
+        <div class="docker-resource-tools docker-resource-tools-end">
+          <div class="docker-inline-form">
+            <input id="volumeName" type="text" aria-label="新存储卷名称" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="例如 app-data">
+            <button id="createVolumeButton" class="primary-button" type="button">创建存储卷</button>
+          </div>
         </div>
-      </article>
-      <div id="volumeList" class="stack loading-row">正在读取…</div>
+        <div id="volumesTable" class="docker-table"></div>
+      </section>
     </section>
 
-    <section id="page-networks" class="page"><div class="section-heading"><div><h2>容器网络</h2><p id="networkSummary">正在读取网络…</p></div><button id="refreshNetworks" class="icon-button refresh-control" type="button" aria-label="刷新网络" title="刷新网络"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66L20 9 M20 4v5h-5"/></svg></button></div><div id="networkList" class="stack workbench-list-surface"></div></section>
-<footer id="pluginVersion">插件版本 1.1.62 · 公共权限组件读取中</footer>
+    <section id="page-networks" class="page" aria-label="网络">
+      <section class="docker-resource-panel" aria-labelledby="networksTitle">
+        <header class="docker-resource-header">
+          <div class="docker-resource-heading"><h2 id="networksTitle">网络</h2><p id="networkSummary">正在读取网络…</p></div>
+          <input id="networksSearch" class="docker-search" type="search" aria-label="搜索网络" placeholder="搜索名称、驱动或子网" autocomplete="off">
+          <button id="refreshNetworks" class="icon-button refresh-control" type="button" aria-label="刷新网络" title="刷新网络"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66L20 9 M20 4v5h-5"/></svg></button>
+        </header>
+        <div id="networksTable" class="docker-table"></div>
+      </section>
+    </section>
+<footer id="pluginVersion">插件版本 1.1.63 · 公共权限组件读取中</footer>
   </main>
 
   <div id="modalBackdrop" class="modal-backdrop" hidden></div>
@@ -127,8 +148,17 @@
       <div class="inspect-title"><h2 id="containerDetailsTitle">容器详情</h2><span id="containerDetailsState" class="badge"></span></div>
       <button id="closeContainerDetails" class="close-modal" type="button" aria-label="关闭容器详情">×</button>
     </div>
+    <div class="docker-detail-navigation" role="group" aria-label="容器详情内容">
+      <button id="containerOverviewButton" class="action-button" type="button" aria-controls="containerDetailsContent" aria-pressed="true">概览</button>
+      <button id="containerLogsButton" class="action-button" type="button" aria-controls="containerLogsPanel" aria-pressed="false">日志</button>
+    </div>
+    <p id="containerDetailsUpgradeStatus" class="upgrade-status" role="status" hidden></p>
     <div id="containerDetailsContent" class="modal-body" tabindex="0"></div>
-    <div class="modal-actions"><button class="secondary-button close-modal" type="button">关闭</button></div>
+    <div id="containerLogsPanel" class="modal-body" aria-label="容器日志" hidden>
+      <div class="docker-log-toolbar"><p id="containerLogStatus" role="status"></p><button id="refreshContainerLogs" class="action-button" type="button">刷新日志</button></div>
+      <pre id="containerLogOutput" class="log-view" tabindex="0" hidden></pre>
+    </div>
+    <div class="modal-actions"><button class="secondary-button close-modal" type="button">关闭</button><button id="containerUpgradeButton" class="primary-button" type="button">升级</button></div>
   </section>
 
   <section id="textModal" class="modal text-modal" hidden aria-modal="true" role="dialog">
@@ -142,13 +172,13 @@
     <div class="confirm-icon" aria-hidden="true">!</div>
     <h2 id="confirmTitle">确认操作</h2>
     <p id="confirmMessage" class="confirm-message"></p>
-    <div class="confirm-actions"><button class="secondary-button close-modal" type="button">取消</button><button id="confirmAcceptButton" class="primary-button" type="button">确认</button></div>
+    <div class="confirm-actions"><button id="confirmCancelButton" class="secondary-button" type="button">取消</button><button id="confirmAcceptButton" class="primary-button" type="button">确认</button></div>
   </section>
 
   <div id="busy" class="busy" hidden><div class="spinner"></div><span id="busyText">正在处理…</span></div>
   <div id="toast" class="toast" role="status"></div>
-  <script src="client-bridge.js?v=1.1.62&amp;ui=compact-metrics-20260930"></script>
-  <script src="app.js?v=1.1.62&amp;ui=image-filter"></script>
+  <script src="client-bridge.js?v=1.1.63&amp;ui=compact-metrics-20260930"></script>
+  <script src="app.js?v=1.1.63&amp;ui=image-filter"></script>
   <script>
     (function () {
       var document = window.XiaomiPluginClient.document;

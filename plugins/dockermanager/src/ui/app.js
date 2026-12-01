@@ -13,12 +13,23 @@ var document = window.XiaomiPluginClient.document;
     containerFilter: 'all'
   };
   var pageOrder = ['containers', 'images', 'networks', 'volumes', 'overview'];
+  var resourceTables = {
+    containers: { title: '容器', columns: [['名称', 'name'], ['状态', 'state'], ['创建时间', 'created']], empty: '还没有容器。' },
+    images: { title: '镜像', columns: [['仓库 / 标签', 'name'], ['镜像 ID', 'id'], ['平台', 'platform'], ['大小', 'size'], ['创建时间', 'created']], empty: '还没有镜像。' },
+    networks: { title: '网络', columns: [['名称', 'name'], ['驱动', 'driver'], ['子网', 'subnet'], ['作用域', 'scope']], empty: '还没有网络。' },
+    volumes: { title: '存储卷', columns: [['名称', 'name'], ['驱动', 'driver'], ['挂载路径', 'mount'], ['作用域', 'scope'], ['创建时间', 'created']], empty: '还没有命名存储卷。' }
+  };
+  var resourceNameOrder = new Intl.Collator('zh-CN', { numeric: true });
+  var resourceDateFormat = new Intl.DateTimeFormat('zh-CN', {
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
+  });
   var containerSequence=0;
-  var containerRows = new Map();
   var activeUpgrade = null;
+  var lastUpgrade = null;
   var toastTimer = null;
   var confirmCallback = null;
-  var detailTrigger = null;
+  var confirmReturnsToDetails = false;
+  var detailContainer = null;
 
   function byId(id) { return document.getElementById(id); }
   function escapeHtml(value) {
@@ -116,6 +127,7 @@ var document = window.XiaomiPluginClient.document;
 
   function switchPage(page) {
     if (pageOrder.indexOf(page) < 0) return;
+    var changed = state.page !== page;
     state.page = page;
     document.querySelectorAll('.tab').forEach(function (tab) {
       tab.classList.toggle('active', tab.getAttribute('data-page') === page);
@@ -123,6 +135,10 @@ var document = window.XiaomiPluginClient.document;
     document.querySelectorAll('.page').forEach(function (section) {
       section.classList.toggle('active', section.id === 'page-' + page);
     });
+    if (changed) {
+      if (document.documentElement.classList.contains('desktop-client')) byId('shell').scrollTop = 0;
+      else window.scrollTo(0, 0);
+    }
     if (page === 'overview') return loadOverview();
     if (page === 'containers') return loadContainers();
     if (page === 'images') return loadImages();
@@ -130,7 +146,156 @@ var document = window.XiaomiPluginClient.document;
     if (page === 'networks') return loadNetworks();
   }
 
-  function alignResources(id) { byId(id).querySelectorAll('.resource-card').forEach(function(card){window.XiaomiPluginWorkbench.alignRow(card,'.resource-head','.resource-actions');}); }
+  function initResourceTable(page) {
+    var view = resourceTables[page];
+    var host = byId(page + 'Table');
+    view.search = byId(page + 'Search');
+    view.rows = new Map();
+    view.page = 0;
+    view.pageSize = 25;
+    view.sortColumn = 0;
+    view.descending = false;
+    view.items = null;
+    host.innerHTML = '<table role="table" aria-labelledby="' + page + 'Title" hidden><thead role="rowgroup"><tr role="row">' +
+      view.columns.map(function (column, index) {
+        return '<th role="columnheader" scope="col" class="docker-column-' + column[1] + '">' +
+          '<button type="button" class="docker-sort" data-sort="' + index + '">' + column[0] + '<span aria-hidden="true"></span></button></th>';
+      }).join('') + '<th scope="col" role="columnheader" class="docker-column-actions">操作</th></tr></thead><tbody role="rowgroup"></tbody></table>' +
+      '<p class="docker-table-message" role="status">正在读取' + view.title + '…</p>' +
+      '<footer class="docker-table-footer" hidden><p class="docker-table-count" role="status"></p>' +
+      '<div class="docker-table-pages"><label>每页 <select aria-label="每页条数"><option>10</option><option selected>25</option><option>50</option></select></label>' +
+      '<button class="action-button" type="button" data-page-step="-1">上一页</button>' +
+      '<button class="action-button" type="button" data-page-step="1">下一页</button></div></footer>';
+    view.table = host.querySelector('table');
+    view.body = host.querySelector('tbody');
+    view.message = host.querySelector('.docker-table-message');
+    view.footer = host.querySelector('.docker-table-footer');
+    view.count = host.querySelector('.docker-table-count');
+    view.sortButtons = host.querySelectorAll('[data-sort]');
+    view.pageButtons = host.querySelectorAll('[data-page-step]');
+    var size = host.querySelector('select');
+    window.XiaomiPluginClient.enhanceSelect(size);
+    size.addEventListener('change', function () {
+      view.pageSize = Number(size.value);
+      view.page = 0;
+      renderResourceTable(view);
+    });
+    view.search.addEventListener('input', function () {
+      view.page = 0;
+      renderResourceTable(view);
+    });
+    view.sortButtons.forEach(function (button) {
+      button.addEventListener('click', function () {
+        var column = Number(button.dataset.sort);
+        view.descending = view.sortColumn === column && !view.descending;
+        view.sortColumn = column;
+        view.page = 0;
+        renderResourceTable(view);
+      });
+    });
+    view.pageButtons.forEach(function (button) {
+      button.addEventListener('click', function () {
+        view.page += Number(button.dataset.pageStep);
+        renderResourceTable(view);
+      });
+    });
+  }
+
+  function tableDate(value) {
+    var timestamp = Date.parse(value);
+    return { text: Number.isFinite(timestamp) ? resourceDateFormat.format(timestamp) : '—', sort: timestamp || 0 };
+  }
+
+  function tableSortValue(item, column) {
+    var value = item.cells[column];
+    return value && typeof value === 'object' ? (value.sort == null ? value.text : value.sort) : value;
+  }
+
+  function setResourceRows(view, items) {
+    view.items = items;
+    renderResourceTable(view);
+  }
+
+  function showResourceError(view, error) {
+    if (view.items === null) view.message.textContent = error.message;
+    showToast(error.message, true);
+  }
+
+  function renderResourceTable(view) {
+    if (view.items === null) return;
+    var query = view.search.value.trim().toLocaleLowerCase();
+    var filtered = view.items.filter(function (item) { return item.search.toLocaleLowerCase().includes(query); });
+    filtered.sort(function (left, right) {
+      var a = tableSortValue(left, view.sortColumn), b = tableSortValue(right, view.sortColumn);
+      var result = typeof a === 'number' && typeof b === 'number' ? a - b : resourceNameOrder.compare(String(a || ''), String(b || ''));
+      return view.descending ? -result : result;
+    });
+    view.page = Math.max(0, Math.min(view.page, Math.ceil(filtered.length / view.pageSize) - 1));
+    var start = view.page * view.pageSize;
+    var visible = filtered.slice(start, start + view.pageSize);
+    view.table.hidden = !visible.length;
+    view.message.hidden = Boolean(visible.length);
+    if (!visible.length) view.message.textContent = view.items.length || query ? '没有符合条件的' + view.title + '。' : view.empty;
+    view.footer.hidden = !visible.length;
+    var count = visible.length ? '第 ' + (start + 1) + '–' + (start + visible.length) + ' 条，共 ' + filtered.length + ' 条' : '';
+    if (view.count.textContent !== count) view.count.textContent = count;
+    view.pageButtons[0].disabled = view.page === 0;
+    view.pageButtons[1].disabled = start + visible.length >= filtered.length;
+    view.sortButtons.forEach(function (button, index) {
+      var active = index === view.sortColumn;
+      if (active) button.parentElement.setAttribute('aria-sort', view.descending ? 'descending' : 'ascending');
+      else button.parentElement.removeAttribute('aria-sort');
+      var indicator = button.querySelector('span');
+      var arrow = active ? (view.descending ? '↓' : '↑') : '↕';
+      if (indicator.textContent !== arrow) indicator.textContent = arrow;
+    });
+    var keys = new Set(visible.map(function (item) { return item.key; }));
+    view.rows.forEach(function (row, key) {
+      if (keys.has(key)) return;
+      row.element.remove();
+      view.rows.delete(key);
+    });
+    visible.forEach(function (item, index) { renderResourceRow(view, item, index); });
+    if (view === resourceTables.containers) updateUpgradeIndicators();
+  }
+
+  function renderResourceRow(view, item, index) {
+    var markup = item.cells.map(function (value, columnIndex) {
+      var cell = value && typeof value === 'object' ? value : { text: value };
+      var column = view.columns[columnIndex];
+      var nameColumn = columnIndex === 0;
+      var content = escapeHtml(cell.text || '—');
+      if (cell.badge) content = '<span class="badge ' + escapeHtml(cell.badge) + '">' + content + '</span>';
+      if (cell.upgradeIndicator) content += '<span class="badge docker-upgrading" hidden>升级中</span>';
+      if (cell.secondary) content += '<span class="docker-cell-secondary">' + escapeHtml(cell.secondary) + '</span>';
+      var label = nameColumn ? '' : '<span class="docker-cell-label" aria-hidden="true">' + column[0] + '</span>';
+      var tag = nameColumn ? 'th scope="row" role="rowheader"' : 'td role="cell"';
+      return '<' + tag + ' class="docker-column-' + column[1] + '">' + label + '<span class="docker-cell-value">' + content + '</span>' +
+        (nameColumn ? '</th>' : '</td>');
+    }).join('') + '<td class="docker-column-actions" role="cell"><div class="docker-row-actions">' + item.actions + '</div></td>';
+    var previous = view.rows.get(item.key);
+    var row = previous && previous.element;
+    var focusTarget = null;
+    if (!previous || previous.markup !== markup) {
+      var focused = row && row.querySelector('button:focus');
+      var next = document.createElement('tr');
+      next.setAttribute('role', 'row');
+      next.innerHTML = markup;
+      if (focused) {
+        var attribute = focused.getAttributeNames().find(function (name) { return name.startsWith('data-'); });
+        if (focused.dataset.containerOp) focusTarget = next.querySelector('[data-container-op="' + focused.dataset.containerOp + '"]');
+        if (!focusTarget && attribute) focusTarget = next.querySelector('[' + attribute + ']');
+      }
+      if (row) row.replaceWith(next);
+      row = next;
+      view.rows.set(item.key, { element: row, markup: markup });
+    }
+    if (view.body.children[index] !== row) {
+      focusTarget = focusTarget || row.querySelector('button:focus');
+      view.body.insertBefore(row, view.body.children[index] || null);
+    }
+    if (focusTarget) focusTarget.focus({ preventScroll: true });
+  }
 
   function detailItem(label, value) {
     return '<div class="detail-item"><span>' + escapeHtml(label) + '</span><strong title="' + escapeHtml(value) + '">' + escapeHtml(value) + '</strong></div>';
@@ -151,7 +316,6 @@ var document = window.XiaomiPluginClient.document;
       state.engineRunning = data.engineRunning !== false;
       setEngineControls(state.engineRunning);
       if (!state.engineRunning) {
-        state.volumes = [];
         byId('engineBadge').className = 'status-pill stopped';
         byId('engineBadge').innerHTML = '<i></i>已停止';
         byId('engineSubtitle').textContent = 'Docker 服务当前未运行';
@@ -182,8 +346,7 @@ var document = window.XiaomiPluginClient.document;
       byId('diskUsage').className='empty-state';byId('diskUsage').textContent='正在统计空间占用…';
       var diskRequest=state.page!=='overview'&&forceDisk!==true?Promise.resolve():api('system_disk',{force:forceDisk===true}).then(function(result){renderDisk(result.disk||[]);}).catch(function(error){byId('diskUsage').textContent=error.message;});
       var volumesRequest=api('volume_list').then(function (volumeData) {
-        state.volumes = volumeData.volumes || [];
-        byId('volumeMetric').textContent = state.volumes.length;
+        byId('volumeMetric').textContent = (volumeData.volumes || []).length;
       }).catch(function () { byId('volumeMetric').textContent = '—'; });
       return Promise.all([diskRequest,volumesRequest]);
     }).catch(function (error) {
@@ -227,7 +390,6 @@ var document = window.XiaomiPluginClient.document;
     return labels[container.state] || '未知';
   }
   function renderContainers() {
-    var container = byId('containerList');
     var filtered = state.containers.filter(function (item) {
       if (state.containerFilter === 'running') return item.running;
       if (state.containerFilter === 'stopped') return !item.running;
@@ -237,23 +399,9 @@ var document = window.XiaomiPluginClient.document;
     byId('runningMetric').textContent=running;
     byId('stoppedMetric').textContent=state.containers.length-running;
     byId('containerSummary').textContent = state.containers.length + ' 个容器 · ' + running + ' 个运行中';
-    if (!filtered.length) {
-      containerRows.clear();
-      container.className = 'empty-state';
-      container.textContent = state.containers.length ? '当前筛选条件下没有容器。' : '还没有容器，可以点击右上角创建。';
-      return;
-    }
-    if (container.className !== 'stack') {
-      container.className = 'stack';
-      container.textContent = '';
-    }
-    var visibleRows = new Set(filtered.map(function (item) { return item.name || item.id; }));
-    containerRows.forEach(function (row, key) {
-      if (visibleRows.has(key)) return;
-      row.element.remove();
-      containerRows.delete(key);
-    });
-    filtered.forEach(function (item, index) {
+    var view = resourceTables.containers;
+    view.empty = state.containers.length ? '当前状态下没有容器。' : '还没有容器。';
+    setResourceRows(view, filtered.map(function (item) {
       var actions = [];
       if (item.paused) actions.push('<button class="primary-button" data-container-op="unpause" data-target="' + escapeHtml(item.id) + '">继续</button>');
       else if (item.running) {
@@ -261,42 +409,12 @@ var document = window.XiaomiPluginClient.document;
         actions.push('<button class="action-button" data-container-op="restart" data-target="' + escapeHtml(item.id) + '">重启</button>');
         actions.push('<button class="action-button" data-container-op="pause" data-target="' + escapeHtml(item.id) + '">暂停</button>');
       } else actions.push('<button class="primary-button" data-container-op="start" data-target="' + escapeHtml(item.id) + '">启动</button>');
-      actions.push('<button class="action-button upgrade-button" data-container-upgrade="' + escapeHtml(item.id) + '" data-name="' + escapeHtml(item.name) + '" data-image="' + escapeHtml(item.image) + '">升级</button>');
       actions.push('<button class="action-button" data-container-inspect="' + escapeHtml(item.id) + '" data-name="' + escapeHtml(item.name) + '">详情</button>');
-      actions.push('<button class="action-button" data-container-logs="' + escapeHtml(item.id) + '" data-name="' + escapeHtml(item.name) + '">日志</button>');
       actions.push('<button class="danger-button" data-container-remove="' + escapeHtml(item.id) + '" data-name="' + escapeHtml(item.name) + '" data-running="' + item.running + '">删除</button>');
-      var markup = '<div class="resource-head"><div class="resource-title"><h3>' + escapeHtml(item.name || item.id) +
-        '</h3></div><div class="container-row-state"><span class="badge ' + escapeHtml(item.state) +
-        (item.paused ? ' paused' : '') + '">' + escapeHtml(containerStateLabel(item)) +
-        '</span></div></div><div class="resource-actions">' + actions.join('') + '</div>';
       var key = item.name || item.id;
-      var previous = containerRows.get(key);
-      var card = previous && previous.element;
-      var focusButton = null;
-      if (!previous || previous.markup !== markup) {
-        var focused = card && card.querySelector('button:focus');
-        var next = document.createElement('article');
-        next.className = 'resource-card';
-        next.innerHTML = markup;
-        window.XiaomiPluginWorkbench.alignRow(next, '.resource-head', '.resource-actions');
-        if (focused) {
-          var actionAttribute = focused.getAttributeNames().find(function (name) { return name.startsWith('data-container-'); });
-          if (actionAttribute) {
-            var selector = '[' + actionAttribute + ']';
-            if (focused.dataset.containerOp) {
-              focusButton = next.querySelector('[data-container-op="' + focused.dataset.containerOp + '"]');
-            }
-            focusButton = focusButton || next.querySelector(selector);
-          }
-        }
-        if (card) card.replaceWith(next);
-        card = next;
-        containerRows.set(key, { element: card, markup: markup });
-      }
-      if (container.children[index] !== card) container.insertBefore(card, container.children[index] || null);
-      if (focusButton) focusButton.focus({ preventScroll: true });
-    });
-    updateUpgradeButtons();
+      var status = { text: containerStateLabel(item), badge: item.paused ? 'paused' : (item.state || 'unknown'), upgradeIndicator: true };
+      return { key: key, cells: [key, status, tableDate(item.created)], search: [key, item.image].join(' '), actions: actions.join('') };
+    }));
   }
   function loadContainers() {
     var sequence=++containerSequence;
@@ -307,7 +425,8 @@ var document = window.XiaomiPluginClient.document;
       renderContainers(); return loadContainerStats();
     }).catch(function (error) {
       if(sequence!==containerSequence||statsDisposed)return;
-      byId('containerSummary').textContent='刷新失败，当前为上次结果：'+error.message;showToast(error.message,true);
+      byId('containerSummary').textContent = state.containersLoaded ? '刷新失败，显示上次结果' : '容器读取失败，请刷新重试';
+      showResourceError(resourceTables.containers, error);
       if(state.page==='containers')statsTimer=window.XiaomiPluginClient.setTimer(loadContainers,10000);
     });
   }
@@ -323,33 +442,51 @@ var document = window.XiaomiPluginClient.document;
       else setBusy(false);
     });
   }
-  function updateUpgradeButtons() {
-    byId('containerList').querySelectorAll('[data-container-upgrade]').forEach(function (button) {
-      var upgrading = activeUpgrade && (activeUpgrade.name ? button.dataset.name === activeUpgrade.name :
-        button.dataset.containerUpgrade === activeUpgrade.target);
-      if (upgrading && !button.classList.contains('button-loading')) setButtonLoading(button, true, '升级中');
-      if (!upgrading && button.classList.contains('button-loading')) setButtonLoading(button, false);
-      button.disabled = Boolean(activeUpgrade);
-      if (upgrading) button.setAttribute('aria-busy', 'true');
-      else button.removeAttribute('aria-busy');
-      button.title = upgrading ? activeUpgrade.message : activeUpgrade ? '请等当前容器升级完成' : '';
+  function upgradeMatches(task, target, name) {
+    if (!task) return false;
+    if (task.name && name) return task.name === name;
+    return task.target === target || task.target === name;
+  }
+
+  function updateUpgradeIndicators() {
+    resourceTables.containers.rows.forEach(function (row) {
+      var button = row.element.querySelector('[data-container-inspect]');
+      var indicator = row.element.querySelector('.docker-upgrading');
+      indicator.hidden = !upgradeMatches(activeUpgrade, button.dataset.containerInspect, button.dataset.name);
     });
+    if (!detailContainer) return;
+    var button = byId('containerUpgradeButton');
+    var upgrading = upgradeMatches(activeUpgrade, detailContainer.target, detailContainer.name);
+    if (upgrading && !button.classList.contains('button-loading')) setButtonLoading(button, true, '升级中');
+    if (!upgrading && button.classList.contains('button-loading')) setButtonLoading(button, false);
+    button.disabled = Boolean(activeUpgrade || detailContainer.refreshing);
+    if (upgrading) button.setAttribute('aria-busy', 'true');
+    else button.removeAttribute('aria-busy');
+    var status = byId('containerDetailsUpgradeStatus');
+    var task = upgradeMatches(lastUpgrade, detailContainer.target, detailContainer.name) ? lastUpgrade : null;
+    var message = task ? task.message : activeUpgrade ? '另一个容器正在升级，请等待完成' : '';
+    status.dataset.state = task ? task.state : '';
+    if (status.textContent !== message) status.textContent = message;
+    status.hidden = !message;
   }
 
   function renderUpgrade(task) {
+    lastUpgrade = task;
     var status = byId('upgradeStatus');
     var message = task.state === 'running' && task.name ? task.name + ' · ' + task.message : task.message;
     status.dataset.state = task.state;
     if (status.textContent !== message) status.textContent = message;
     status.hidden = false;
-    updateUpgradeButtons();
+    updateUpgradeIndicators();
   }
 
   function finishUpgrade(result) {
+    result = Object.assign({ target: activeUpgrade.target, name: activeUpgrade.name }, result);
     activeUpgrade = null;
     renderUpgrade(result);
     showToast(result.message, result.state !== 'success');
     loadContainers();
+    if (result.state === 'success') refreshUpgradedDetails(result);
   }
 
   function scheduleUpgradePoll(task, delay) {
@@ -403,11 +540,11 @@ var document = window.XiaomiPluginClient.document;
     });
   }
 
-  function upgradeContainer(button) {
-    if (activeUpgrade) return;
-    var target = button.getAttribute('data-container-upgrade');
-    var name = button.getAttribute('data-name') || target;
-    var image = button.getAttribute('data-image') || '当前镜像';
+  function upgradeContainer() {
+    if (activeUpgrade || !detailContainer) return;
+    var target = detailContainer.target;
+    var name = detailContainer.name || target;
+    var image = detailContainer.image || '当前镜像';
     showConfirm(
       '升级容器',
       '将拉取“' + image + '”的最新镜像，并按容器“' + name + '”当前的端口、挂载、环境变量、网络、用户、命令和重启策略重新创建。\n命名存储卷和绑定目录不会删除；运行中的服务会短暂中断，失败时将自动恢复旧容器。',
@@ -433,7 +570,8 @@ var document = window.XiaomiPluginClient.document;
             pollContainerUpgrade(task);
           }
         });
-      }
+      },
+      true
     );
   }
   function runEngineAction(operation) {
@@ -502,11 +640,38 @@ var document = window.XiaomiPluginClient.document;
     byId('textModalContent').textContent = content || '';
     openModal('textModal');
   }
-  function loadLogs(target, name) {
-    setBusy(true, '正在读取日志…');
-    api('container_logs', { target: target, tail: 300 }).then(function (data) {
-      showTextModal(name + ' 日志', '最近 ' + data.tail + ' 行', data.logs || '没有日志输出');
-    }).catch(function (error) { showToast(error.message, true); }).finally(function () { setBusy(false); });
+  function showContainerDetailPanel(logs) {
+    byId('containerOverviewButton').setAttribute('aria-pressed', String(!logs));
+    byId('containerLogsButton').setAttribute('aria-pressed', String(logs));
+    byId('containerDetailsContent').hidden = logs;
+    byId('containerLogsPanel').hidden = !logs;
+    if (logs && detailContainer && !detailContainer.logsLoaded && !detailContainer.logsLoading) loadContainerLogs();
+  }
+
+  function loadContainerLogs() {
+    var detail = detailContainer;
+    if (!detail) return;
+    var request = ++detail.logRequest;
+    var output = byId('containerLogOutput');
+    var status = byId('containerLogStatus');
+    var button = byId('refreshContainerLogs');
+    detail.logsLoading = true;
+    button.disabled = true;
+    status.textContent = '正在读取日志…';
+    return api('container_logs', { target: detail.target, tail: 300 }).then(function (data) {
+      if (detail !== detailContainer || request !== detail.logRequest) return;
+      detail.logsLoaded = true;
+      output.textContent = data.logs || '没有日志输出';
+      output.hidden = false;
+      status.textContent = '最近 ' + data.tail + ' 行';
+    }).catch(function (error) {
+      if (detail !== detailContainer || request !== detail.logRequest) return;
+      status.textContent = '日志读取失败：' + error.message;
+    }).finally(function () {
+      if (detail !== detailContainer || request !== detail.logRequest) return;
+      detail.logsLoading = false;
+      button.disabled = false;
+    });
   }
 
   function inspectFields(fields) {
@@ -585,39 +750,76 @@ var document = window.XiaomiPluginClient.document;
     var name = button.dataset.name;
     setBusy(true, '正在读取容器详情…');
     api('container_inspect', { target: target }).then(function (data) {
-      byId('containerDetailsTitle').textContent = (data.container.name || name || target) + ' 详情';
-      renderContainerDetails(data.container);
-      detailTrigger = button;
+      var item = data.container;
+      detailContainer = { target: item.id || target, name: item.name || name, image: item.image, logRequest: 0 };
+      byId('containerDetailsTitle').textContent = (detailContainer.name || target) + ' 详情';
+      renderContainerDetails(item);
+      byId('containerLogOutput').textContent = '';
+      byId('containerLogOutput').hidden = true;
+      byId('refreshContainerLogs').disabled = false;
+      showContainerDetailPanel(false);
+      updateUpgradeIndicators();
       openModal('containerDetails');
       byId('containerDetailsContent').scrollTop = 0;
       byId('closeContainerDetails').focus({ preventScroll: true });
     }).catch(function (error) { showToast(error.message, true); }).finally(function () { setBusy(false); });
   }
 
+  function refreshUpgradedDetails(result) {
+    var detail = detailContainer;
+    if (!detail || !upgradeMatches(result, detail.target, detail.name)) return;
+    detail.refreshing = true;
+    updateUpgradeIndicators();
+    return api('container_inspect', { target: detail.name || detail.target }).then(function (data) {
+      if (detail !== detailContainer) return;
+      detail.target = data.container.id || detail.target;
+      detail.image = data.container.image;
+      renderContainerDetails(data.container);
+      detail.logsLoaded = false;
+      detail.logsLoading = false;
+      detail.logRequest += 1;
+      byId('containerLogOutput').textContent = '';
+      byId('containerLogOutput').hidden = true;
+      byId('refreshContainerLogs').disabled = false;
+      if (!byId('containerLogsPanel').hidden) loadContainerLogs();
+    }).catch(function (error) {
+      if (detail === detailContainer) showToast(error.message, true);
+    }).finally(function () {
+      if (detail !== detailContainer) return;
+      detail.refreshing = false;
+      updateUpgradeIndicators();
+    });
+  }
+
   var imageRequest = 0;
   function loadImages() {
     var generation = ++imageRequest;
     byId('imageSummary').textContent = '正在读取镜像…';
-    byId('imageList').className = 'stack loading-row';
-    byId('imageList').textContent = '正在读取…';
     return api('image_list', { includeIntermediate: state.showIntermediate }).then(function (data) {
-      if (generation !== imageRequest) return;
+      if (generation !== imageRequest || statsDisposed) return;
       state.images = data.images || [];
       renderImages();
-    }).catch(function (error) { if (generation !== imageRequest) return; byId('imageSummary').textContent = '镜像读取失败，请刷新重试'; byId('imageList').className = 'empty-state'; byId('imageList').textContent = error.message; showToast(error.message, true); });
+    }).catch(function (error) {
+      if (generation !== imageRequest || statsDisposed) return;
+      byId('imageSummary').textContent = '镜像读取失败，请刷新重试';
+      showResourceError(resourceTables.images, error);
+    });
   }
   function renderImages() {
-    var container = byId('imageList');
     var intermediate = state.images.filter(function (item) { return item.intermediate; }).length;
+    byId('imageMetric').textContent = state.images.length - intermediate;
     byId('imageSummary').textContent = state.showIntermediate ? (state.images.length - intermediate) + ' 个普通镜像 · ' + intermediate + ' 个构建中间镜像' : state.images.length + ' 个普通镜像';
-    if (!state.images.length) { container.className = 'empty-state'; container.textContent = '还没有镜像，可在上方输入名称拉取。'; return; }
-    container.className = 'stack';
-    container.innerHTML = state.images.map(function (item) {
-      var title = item.tags.length ? item.tags[0] : (item.intermediate ? '构建中间镜像' : '<none>:<none>');
-      var extra = item.tags.slice(1);
-      return '<article class="resource-card"><div class="resource-head"><div class="resource-title"><h3>' + escapeHtml(title) + '</h3><p>' + escapeHtml(item.id) + ' · ' + escapeHtml(formatDate(item.created)) + '</p></div><span class="badge">' + escapeHtml(formatBytes(item.size)) + '</span></div><div class="resource-meta"><span class="meta-chip">' + escapeHtml(item.os + '/' + item.architecture) + '</span>' + extra.map(function (tag) { return '<span class="meta-chip">' + escapeHtml(tag) + '</span>'; }).join('') + '</div><div class="resource-actions"><button class="danger-button" data-image-remove="' + escapeHtml(item.fullId) + '" data-name="' + escapeHtml(title) + '">删除镜像</button></div></article>';
-    }).join('');
-    alignResources('imageList');
+    setResourceRows(resourceTables.images, state.images.map(function (item) {
+      var tags = item.tags || [];
+      var title = tags[0] || (item.intermediate ? '构建中间镜像' : '无标签镜像');
+      var platform = [item.os, item.architecture].filter(Boolean).join(' / ');
+      return {
+        key: item.fullId || item.id,
+        cells: [{ text: title, secondary: tags.slice(1).join(' · ') }, item.id, platform, { text: formatBytes(item.size), sort: Number(item.size) || 0 }, tableDate(item.created)],
+        search: [title, tags.join(' '), item.id, item.fullId, platform].join(' '),
+        actions: '<button class="danger-button" type="button" data-image-remove="' + escapeHtml(item.fullId) + '" data-name="' + escapeHtml(title) + '">删除</button>'
+      };
+    }));
   }
   function pullImage() {
     var image = byId('pullImage').value.trim();
@@ -636,31 +838,55 @@ var document = window.XiaomiPluginClient.document;
     });
   }
 
-  var networks = [];
+  var networks = [], networkRequest = 0;
   function loadNetworks() {
+    var generation = ++networkRequest;
     return api('network_list').then(function (data) {
-      networks = data.networks || []; byId('networkSummary').textContent = networks.length + ' 个网络';
-      byId('networkList').innerHTML = networks.length ? networks.map(function (n,i) { return '<article class="resource-card"><div class="resource-head"><div class="resource-title"><h3>'+escapeHtml(n.name)+'</h3><p>'+escapeHtml((n.subnets || []).join(' · ') || (n.driver==='host'?'共享主机网络':'无分配子网'))+'</p></div><span class="badge">'+escapeHtml(n.driver)+'</span></div><div class="resource-actions"><button class="action-button" data-network="'+i+'">查看详情</button></div></article>'; }).join('') : '<p class="empty-state">没有可显示的网络</p>';
-      alignResources('networkList');
-    }).catch(function (error) { byId('networkSummary').textContent = error.message; });
+      if (generation !== networkRequest || statsDisposed) return;
+      networks = data.networks || [];
+      byId('networkSummary').textContent = networks.length + ' 个网络';
+      setResourceRows(resourceTables.networks, networks.map(function (item) {
+        var subnet = (item.subnets || []).join(' · ') || (item.driver === 'host' ? '共享主机网络' : '—');
+        var key = item.id || item.name;
+        return {
+          key: key,
+          cells: [item.name, item.driver, subnet, item.scope],
+          search: [item.name, item.driver, subnet, item.scope].join(' '),
+          actions: '<button class="action-button" type="button" data-network="' + escapeHtml(key) + '">详情</button>'
+        };
+      }));
+    }).catch(function (error) {
+      if (generation !== networkRequest || statsDisposed) return;
+      byId('networkSummary').textContent = '网络读取失败，请刷新重试';
+      showResourceError(resourceTables.networks, error);
+    });
   }
-  byId('refreshNetworks').onclick = function(){return window.XiaomiPluginWorkbench.refresh(this,loadNetworks);};
-  byId('networkList').onclick = function (event) { var button=event.target.closest('[data-network]');if(!button)return;var n=networks[Number(button.dataset.network)];if(n)showTextModal(n.name,'网络详情','网络 ID：'+n.id+'\n驱动：'+n.driver+'\n作用域：'+n.scope+'\n子网：'+((n.subnets||[]).join(', ')||'无')+'\n内部网络：'+(n.internal?'是':'否')+'\n允许手动接入：'+(n.attachable?'是':'否')); };
 
+  var volumeRequest = 0;
   function loadVolumes() {
+    var generation = ++volumeRequest;
     return api('volume_list').then(function (data) {
-      state.volumes = data.volumes || []; renderVolumes();
-    }).catch(function (error) { byId('volumeList').className = 'empty-state'; byId('volumeList').textContent = error.message; showToast(error.message, true); });
+      if (generation !== volumeRequest || statsDisposed) return;
+      state.volumes = data.volumes || [];
+      renderVolumes();
+    }).catch(function (error) {
+      if (generation !== volumeRequest || statsDisposed) return;
+      byId('volumeSummary').textContent = '存储卷读取失败，请刷新重试';
+      showResourceError(resourceTables.volumes, error);
+    });
   }
   function renderVolumes() {
-    var container = byId('volumeList');
+    byId('volumeMetric').textContent = state.volumes.length;
     byId('volumeSummary').textContent = state.volumes.length + ' 个存储卷';
-    if (!state.volumes.length) { container.className = 'empty-state'; container.textContent = '还没有命名存储卷。'; return; }
-    container.className = 'stack';
-    container.innerHTML = state.volumes.map(function (item) {
-      return '<article class="resource-card"><div class="resource-head"><div class="resource-title"><h3>' + escapeHtml(item.name) + '</h3><p>' + escapeHtml(item.mountpoint || '—') + '</p></div><span class="badge">' + escapeHtml(item.driver) + '</span></div><div class="resource-meta"><span class="meta-chip">创建于 ' + escapeHtml(formatDate(item.created)) + '</span><span class="meta-chip">作用域 ' + escapeHtml(item.scope || 'local') + '</span></div><div class="resource-actions"><button class="danger-button" data-volume-remove="' + escapeHtml(item.name) + '">删除存储卷</button></div></article>';
-    }).join('');
-    alignResources('volumeList');
+    setResourceRows(resourceTables.volumes, state.volumes.map(function (item) {
+      var scope = item.scope || 'local';
+      return {
+        key: item.name,
+        cells: [item.name, item.driver, item.mountpoint, scope, tableDate(item.created)],
+        search: [item.name, item.driver, item.mountpoint, scope].join(' '),
+        actions: '<button class="danger-button" type="button" data-volume-remove="' + escapeHtml(item.name) + '">删除</button>'
+      };
+    }));
   }
   function createVolume() {
     var name = byId('volumeName').value.trim();
@@ -684,30 +910,41 @@ var document = window.XiaomiPluginClient.document;
     byId(id).hidden = false;
     document.body.style.overflow = 'hidden';
   }
-  function showConfirm(title, message, buttonLabel, danger, callback) {
+  function showConfirm(title, message, buttonLabel, danger, callback, returnToDetails) {
     confirmCallback = callback;
+    confirmReturnsToDetails = Boolean(returnToDetails);
     byId('confirmModal').classList.toggle('danger', Boolean(danger));
     byId('confirmTitle').textContent = title;
     byId('confirmMessage').textContent = message;
     byId('confirmAcceptButton').textContent = buttonLabel || '确认';
     byId('confirmAcceptButton').className = danger ? 'danger-button' : 'primary-button';
+    if (confirmReturnsToDetails) byId('containerDetails').hidden = true;
     openModal('confirmModal');
+    if (confirmReturnsToDetails) byId('confirmCancelButton').focus({ preventScroll: true });
   }
   function closeModals() {
     confirmCallback = null;
+    confirmReturnsToDetails = false;
     byId('modalBackdrop').hidden = true;
     document.querySelectorAll('.modal').forEach(function (modal) { modal.hidden = true; });
     document.body.style.overflow = '';
-    if (detailTrigger) {
-      var row = containerRows.get(detailTrigger.dataset.name || detailTrigger.dataset.containerInspect);
+    if (detailContainer) {
+      var row = resourceTables.containers.rows.get(detailContainer.name || detailContainer.target);
       if (row) row.element.querySelector('[data-container-inspect]').focus({ preventScroll: true });
-      detailTrigger = null;
+      detailContainer = null;
     }
+  }
+  function closeConfirm() {
+    if (!confirmReturnsToDetails) return closeModals();
+    confirmCallback = null;
+    confirmReturnsToDetails = false;
+    byId('confirmModal').hidden = true;
+    byId('containerDetails').hidden = false;
+    byId('containerUpgradeButton').focus({ preventScroll: true });
   }
   function acceptConfirm() {
     var callback = confirmCallback;
-    confirmCallback = null;
-    closeModals();
+    closeConfirm();
     if (callback) callback();
   }
   function openCreateContainer() {
@@ -737,12 +974,17 @@ var document = window.XiaomiPluginClient.document;
     }).catch(function (error) { showToast(error.message, true); }).finally(function () { setBusy(false); });
   }
 
+  Object.keys(resourceTables).forEach(initResourceTable);
   document.querySelectorAll('.tab').forEach(function (tab) { tab.addEventListener('click', function () { switchPage(tab.getAttribute('data-page')); }); });
   document.querySelectorAll('[data-go]').forEach(function (button) { button.addEventListener('click', function () { switchPage(button.getAttribute('data-go')); }); });
   document.querySelectorAll('.filter').forEach(function (button) {
     button.addEventListener('click', function () {
       state.containerFilter = button.getAttribute('data-filter');
-      document.querySelectorAll('.filter').forEach(function (item) { item.classList.toggle('active', item === button); });
+      resourceTables.containers.page = 0;
+      document.querySelectorAll('.filter').forEach(function (item) {
+        item.classList.toggle('active', item === button);
+        item.setAttribute('aria-pressed', String(item === button));
+      });
       renderContainers();
     });
   });
@@ -750,7 +992,14 @@ var document = window.XiaomiPluginClient.document;
   byId('containerDetails').addEventListener('keydown', function (event) {
     if (event.key === 'Escape') closeModals();
   });
-  byId('modalBackdrop').addEventListener('click', closeModals);
+  byId('modalBackdrop').addEventListener('click', function () {
+    if (byId('confirmModal').hidden) closeModals();
+    else closeConfirm();
+  });
+  byId('containerOverviewButton').addEventListener('click', function () { showContainerDetailPanel(false); });
+  byId('containerLogsButton').addEventListener('click', function () { showContainerDetailPanel(true); });
+  byId('refreshContainerLogs').addEventListener('click', loadContainerLogs);
+  byId('containerUpgradeButton').addEventListener('click', upgradeContainer);
   byId('openCreateContainer').addEventListener('click', openCreateContainer);
   byId('createContainerButton').addEventListener('click', createContainer);
   byId('pullImageButton').addEventListener('click', pullImage);
@@ -763,20 +1012,29 @@ var document = window.XiaomiPluginClient.document;
   byId('restartAllContainersButton').addEventListener('click', function () { runBulkContainerAction('restart'); });
   byId('stopAllContainersButton').addEventListener('click', function () { runBulkContainerAction('stop'); });
   byId('confirmAcceptButton').addEventListener('click', acceptConfirm);
+  byId('confirmCancelButton').addEventListener('click', closeConfirm);
+  byId('confirmModal').addEventListener('keydown', function (event) { if (event.key === 'Escape') closeConfirm(); });
   byId('refreshButton').addEventListener('click', function () { return window.XiaomiPluginWorkbench.refresh(this,function(){return state.page==='overview'?Promise.all([loadOverview(true),loadContainers()]):Promise.all([loadOverview(false),switchPage(state.page)]);}); });
   byId('pullImage').addEventListener('keydown', function (event) { if (event.key === 'Enter') pullImage(); });
   byId('volumeName').addEventListener('keydown', function (event) { if (event.key === 'Enter') createVolume(); });
 
-  byId('containerList').addEventListener('click', function (event) {
+  resourceTables.containers.body.addEventListener('click', function (event) {
     var button = event.target.closest('button'); if (!button) return;
     if (button.hasAttribute('data-container-op')) runContainerAction(button, button.getAttribute('data-target'), button.getAttribute('data-container-op'));
-    if (button.hasAttribute('data-container-upgrade')) upgradeContainer(button);
     if (button.hasAttribute('data-container-remove')) removeContainer(button);
-    if (button.hasAttribute('data-container-logs')) loadLogs(button.getAttribute('data-container-logs'), button.getAttribute('data-name'));
     if (button.hasAttribute('data-container-inspect')) inspectContainer(button);
   });
-  byId('imageList').addEventListener('click', function (event) { var button = event.target.closest('[data-image-remove]'); if (button) removeImage(button); });
-  byId('volumeList').addEventListener('click', function (event) { var button = event.target.closest('[data-volume-remove]'); if (button) removeVolume(button.getAttribute('data-volume-remove')); });
+  resourceTables.images.body.addEventListener('click', function (event) { var button = event.target.closest('[data-image-remove]'); if (button) removeImage(button); });
+  resourceTables.volumes.body.addEventListener('click', function (event) { var button = event.target.closest('[data-volume-remove]'); if (button) removeVolume(button.getAttribute('data-volume-remove')); });
+  byId('refreshNetworks').addEventListener('click', function () { return window.XiaomiPluginWorkbench.refresh(this, loadNetworks); });
+  resourceTables.networks.body.addEventListener('click', function (event) {
+    var button = event.target.closest('[data-network]');
+    if (!button) return;
+    var item = networks.find(function (network) { return (network.id || network.name) === button.dataset.network; });
+    if (item) showTextModal(item.name, '网络详情', '网络 ID：' + item.id + '\n驱动：' + item.driver + '\n作用域：' + item.scope +
+      '\n子网：' + ((item.subnets || []).join(', ') || '无') + '\n内部网络：' + (item.internal ? '是' : '否') +
+      '\n允许手动接入：' + (item.attachable ? '是' : '否'));
+  });
 
   var swipeStart = null;
   byId('shell').addEventListener('touchstart', function (event) {
