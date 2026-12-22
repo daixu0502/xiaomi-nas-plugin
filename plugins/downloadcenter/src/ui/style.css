@@ -283,6 +283,8 @@
 [data-minas-plugin="downloadcenter"] #page-settings .interface-item p + p,
 [data-minas-plugin="downloadcenter"] #page-settings .interface-item label + p{margin-top:8px;}
 [data-minas-plugin="downloadcenter"] #page-settings .interface-grid + p{margin-top:12px;color:var(--muted);line-height:1.7;}
+[data-minas-plugin="downloadcenter"] .lan-settings #lanEditStatus{margin:0 0 12px;color:var(--muted);}
+[data-minas-plugin="downloadcenter"] .lan-settings .interface-item{align-content:start;}
 [data-minas-plugin="downloadcenter"] #page-settings .panel > p{line-height:1.7;}
 [data-minas-plugin="downloadcenter"] #page-settings .panel .notice{margin:12px 0 0;}
 [data-minas-plugin="downloadcenter"] #page-settings .form-body > h2{margin-bottom:0;}

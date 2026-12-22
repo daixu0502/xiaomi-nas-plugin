@@ -2,6 +2,7 @@
   'use strict';
 var document = window.XiaomiPluginClient.document;
   const $ = id => document.getElementById(id), live = ['active', 'waiting', 'paused'];
+  const lanInterfaces = [['qbittorrent', 'qb'], ['aria2', 'aria']];
   const labels = { active: '下载中', waiting: '排队中', paused: '已暂停', complete: '已完成', error: '失败', removed: '已取消' };
   let snapshot = null, page = 'tasks', filter = 'all', settingsLoaded = false, trackersLoaded = false, btLoaded = false;
   let kind = 'url', torrent = '', folderFor = '', folderPath = '', newDirectory = '', defaultDirectory = '';
@@ -141,22 +142,17 @@ var document = window.XiaomiPluginClient.document;
         if (pending && s.job.command === cmd) $(id).setAttribute('aria-busy', 'true'); else $(id).removeAttribute('aria-busy');
       }
       if (s.job?.id && s.job.state === 'done' && s.job.id !== lastJob) { lastJob = s.job.id; toast('批量操作完成：成功 ' + s.job.count + '，失败 ' + (s.job.failed || []).length, (s.job.failed || []).length > 0); }
-      if (!$('serviceStart').hasAttribute('aria-busy')) $('serviceStart').disabled = s.running;
-      if (!$('serviceStop').hasAttribute('aria-busy')) $('serviceStop').disabled = !s.running;
       if (servicePending) {
-        if (servicePending.command === 'restart' ? s.running && !s.bt?.restartRequired : s.running === (servicePending.command === 'start')) { toast(servicePending.command === 'restart' ? '下载核心已重启，BT 设置已生效' : '下载服务已' + (servicePending.command === 'start' ? '启动' : '停止')); servicePending = null; }
+        const completed = { restart: s.running && !s.bt?.restartRequired, start: s.running, stop: !serviceActive(s) };
+        if (completed[servicePending.command]) { toast(servicePending.command === 'restart' ? '下载核心已重启，BT 设置已生效' : '下载服务已' + (servicePending.command === 'start' ? '启动' : '停止')); servicePending = null; }
         else if (Date.now() - servicePending.time > 90000) { toast('服务状态未按预期改变，请查看运行日志', true); servicePending = null; }
       }
       for (const [id, command] of [['serviceStart', 'start'], ['serviceStop', 'stop']]) {
-        $(id).disabled = Boolean(servicePending) || (command === 'start' ? s.running : !s.running);
+        $(id).disabled = Boolean(servicePending) || (command === 'start' ? s.running : !serviceActive(s));
         if (servicePending?.command === command) $(id).setAttribute('aria-busy', 'true'); else $(id).removeAttribute('aria-busy');
       }
       $('serviceInfo').textContent = s.enabled ? '开机自动恢复已启用；暂停的任务仍保持暂停。' : '服务已停用；下次开机不会自动启动。';
-      for (const [key, prefix] of [['qbittorrent', 'qb'], ['aria2', 'aria']]) {
-        const item = s.lanInterfaces?.[key] || {};
-        $(prefix + 'LanState').textContent = item.listening ? '已开放 · 端口 ' + item.port : item.configured ? '未监听 · 配置端口 ' + item.port : '未开放到局域网';
-        $(prefix + 'LanUrl').textContent = item.url || '仅本机访问';
-      }
+      renderLanSettings(s);
       if (!$('credentialsSave').hasAttribute('aria-busy')) $('credentialsSave').disabled = !s.credentialsEditable || Boolean(servicePending);
       $('credentialsStatus').textContent = s.credentialsEditable ? '服务已停止，可保存密钥。' : '请先停止服务再修改密钥。';
       if (!settingsLoaded) { fillSettings(); settingsLoaded = true; }
@@ -275,7 +271,54 @@ var document = window.XiaomiPluginClient.document;
     if (!(await confirm('重启下载核心？', '将短暂中断本账号和 Openlist 下载，随后恢复；暂停任务保持暂停，下载文件保留。')).ok) return;
     await api('service', { command: 'restart' }); servicePending = { command: 'restart', time: Date.now() }; toast('正在后台重启，完成后应用 BT 参数'); await refresh(true);
   });
-  $('openlistInfo').onclick = () => busy($('openlistInfo'), async () => { const box = $('openlistDetails'); if (!box.hidden) { box.hidden = true; $('openlistUrl').value = ''; $('openlistInfo').textContent = '显示 Openlist 连接信息'; return; } const r = await api('openlist_info'); $('openlistUrl').value = r.url; $('openlistDirectory').textContent = '容器临时目录对应 NAS：' + r.directory; box.hidden = false; $('openlistInfo').textContent = '隐藏连接信息'; });
+  function serviceActive(s) { return s.enabled || s.supervisorRunning || s.running; }
+  function renderLanSettings(s) {
+    const readOnly = Boolean(servicePending) ||
+      [s.coreUpdate?.state, s.qbUpdate?.state].includes('installing');
+    for (const [key, prefix] of lanInterfaces) {
+      const item = s.lanInterfaces?.[key];
+      if (!item) continue;
+      const state = $(prefix + 'LanState');
+      if (item.invalid) state.textContent = '接口配置无效，请关闭后重新开启';
+      else if (item.pending) state.textContent = '正在应用局域网设置';
+      else if (item.listening) state.textContent = '已开放 · 端口 ' + item.port;
+      else if (item.awaitingNetwork) state.textContent = '已开启 · 等待局域网地址';
+      else if (item.bindFailed) state.textContent = '已开启 · 端口暂未监听，正在重试';
+      else if (item.configured) state.textContent = serviceActive(s) ? '已配置 · 等待监听' : '已配置 · 等待启动服务';
+      else state.textContent = '未开放到局域网';
+      $(prefix + 'LanUrl').textContent = item.url || (item.configured ? item.address || '—' : '仅本机访问');
+      const enabled = $(prefix + 'LanEnabled');
+      if (!enabled.hasAttribute('aria-busy')) {
+        enabled.checked = item.configured;
+        enabled.disabled = readOnly;
+      }
+    }
+  }
+  for (const [key, prefix] of lanInterfaces) {
+    const toggle = $(prefix + 'LanEnabled');
+    toggle.onchange = async () => {
+      await busy(toggle, async () => {
+        const result = await api('lan_settings', {
+          interface: key,
+          enabled: toggle.checked
+        });
+        if (key === 'qbittorrent') hideOpenlistInfo();
+        toast(result.message);
+        await refresh(true);
+        if (result.lanInterface && snapshot?.lanInterfaces &&
+            snapshot.lanInterfaces[key]?.configured !== result.lanInterface.configured) {
+          snapshot.lanInterfaces[key] = result.lanInterface;
+        }
+      });
+      if (snapshot) renderLanSettings(snapshot);
+    };
+  }
+  function hideOpenlistInfo() {
+    $('openlistDetails').hidden = true;
+    $('openlistUrl').value = '';
+    $('openlistInfo').textContent = '显示 Openlist 连接信息';
+  }
+  $('openlistInfo').onclick = () => busy($('openlistInfo'), async () => { const box = $('openlistDetails'); if (!box.hidden) { hideOpenlistInfo(); return; } const r = await api('openlist_info'); $('openlistUrl').value = r.url; $('openlistDirectory').textContent = '容器临时目录对应 NAS：' + r.directory; box.hidden = false; $('openlistInfo').textContent = '隐藏连接信息'; });
   function hideCredentials() {
     for (const id of ['ariaSecret', 'qbSecret']) { $(id).value = ''; $(id).type = 'password'; }
     $('credentialsShow').textContent = '显示当前密钥';

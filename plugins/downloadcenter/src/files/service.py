@@ -214,7 +214,9 @@ def _serve_locked(m):
     if os.geteuid() == 0:
         raise DownloadError("下载核心禁止以 root 运行")
     from memory_log import redirect, drain
+    from lan_rpc import LAN_STATE, LanListeners
     redirect(m.runtime / 'service.log')
+    (m.runtime / LAN_STATE).unlink(missing_ok=True)
     (m.runtime / "service.pid").write_text(str(os.getpid()))
     stopping = [False]
     signal.signal(signal.SIGTERM, lambda *_: stopping.__setitem__(0, True))
@@ -237,7 +239,7 @@ def _serve_locked(m):
     path = m.runtime / "aria2.conf"
     path.write_text("\n".join(k + "=" + v for k, v in conf.items()) + "\n")
     os.chmod(path, 0o600)
-    child, qb_child, gateway, aria_lan = None, None, None, None
+    child, qb_child, gateway, lan = None, None, None, None
     try:
         child = subprocess.Popen([str(core_path(m)), "--conf-path=" + str(path)], stdin=subprocess.DEVNULL,
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=m.runtime,
@@ -265,8 +267,10 @@ def _serve_locked(m):
         m.qb.mark_applied()
         from openlist_gateway import start_gateway
         gateway = start_gateway(m)
-        from lan_rpc import Listener
-        aria_lan = Listener(m)
+        try:
+            lan = LanListeners(m)
+        except OSError:
+            print('LAN listener monitoring unavailable; download engines remain active', flush=True)
         from event_wait import Events
         with Events() as events:
             events.watch(m.var,{'tasks.sqlite','settings.json','job.json','rpc.port','rpc.secret','qb.port','qb.secret'});events.watch(m.runtime,{'tracker-status.json'})
@@ -330,8 +334,8 @@ def _serve_locked(m):
                 changes=events.wait(timeout=delay)
 
     finally:
-        if aria_lan:
-            aria_lan.shutdown(); aria_lan.server_close()
+        if lan:
+            lan.shutdown()
         if gateway:
             gateway.shutdown(); gateway.server_close()
         if qb_child and qb_child.poll() is None:

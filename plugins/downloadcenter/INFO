@@ -2,7 +2,7 @@
   "plugin": "downloadcenter",
   "name": "下载中心",
   "id": 19096,
-  "version": "1.1.70",
+  "version": "1.1.73",
   "tags": [
     "tool"
   ],
@@ -10,9 +10,9 @@
   "desc": "直链、磁链、BT 与 Tracker 管理",
   "developer": "daixu0502",
   "publisher": "Local",
-  "changelog": "核心更新、后台任务与维护操作互斥，清理缓存后仍保留操作锁。",
+  "changelog": "局域网开关自动保存并立即更新监听，下载服务和任务继续运行。",
   "system": false,
-  "size": 499147,
+  "size": 509645,
   "port": "",
   "type": "standard",
   "forceupgrade": false,

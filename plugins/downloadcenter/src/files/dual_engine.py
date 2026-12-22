@@ -104,16 +104,16 @@ class DualManager(Manager):
                 if t.get('engine') == 'qbittorrent': t.update(downloadSpeed='0', uploadSpeed='0')
         result['running'] = all(e['running'] for e in result['engines'].values())
         from service import live
-        result['supervisorRunning']=bool(live(self))
+        pid = live(self)
+        result['supervisorRunning']=bool(pid)
         try:result['syncHealth']=json.loads((self.runtime/'sync-health.json').read_text())
         except (OSError,ValueError):result['syncHealth']={}
         result['sampledAt']=time.time()
         if result['syncHealth']:result['error']=result['syncHealth'].get('message','同步异常')
         result['qbUpdate'] = self.qb_update_state()
         from lan_rpc import status as lan_status
-        from service import live
-        result['lanInterfaces'] = lan_status(self)
-        result['credentialsEditable'] = not bool(live(self))
+        result['lanInterfaces'] = lan_status(self, pid)
+        result['credentialsEditable'] = not result['supervisorRunning']
         try: result['trackerApply'] = json.loads((self.runtime / 'tracker-apply.json').read_text())
         except (OSError, ValueError): result['trackerApply'] = {}
         return result
@@ -487,6 +487,9 @@ class DualManager(Manager):
                                           'queuedDL', 'checkingDL', 'checkingResumeData', 'allocating', 'moving'}
                     or item.get('upspeed', 0) > 0 for item in self.qb.torrents())
             return result
+        if action == 'lan_settings':
+            from lan_rpc import save
+            return save(self, data)
         if action in ('credentials_get', 'credentials_save'):
             from credentials import read, save
             if action == 'credentials_save': return save(self, data)
@@ -500,9 +503,11 @@ class DualManager(Manager):
             with self.locked():
                 port = int((self.var / 'openlist.port').read_text())
                 password = (self.var / 'qb.secret').read_text().strip()
-                from openlist_gateway import lan_config
-                cfg = lan_config(self)
-                address = cfg[0] if cfg else '127.0.0.1'
+                from lan_rpc import status
+                from service import live
+                pid = live(self)
+                lan = status(self, pid)['qbittorrent']
+                address = lan['address'] if lan.get('listening') or not pid and lan.get('address') else '127.0.0.1'
                 return {'url': 'http://downloadcenter:%s@%s:%d/' % (quote(password, safe=''), address, port),
                         'directory': str(self.root / self.settings().get('openlistDirectory', 'Download'))}
         return super()._dispatch(action, data)

@@ -20,11 +20,11 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, urlsplit
 from qb_client import QB, added_ok
 from download_lib import DownloadError, valid_url
+from lan_network import PRIVATE_NETWORKS
 
 
 _DOCKER_NETWORKS = ()
 _DOCKER_NETWORKS_AT = None
-_PRIVATE_NETWORKS = tuple(ipaddress.IPv4Network(v) for v in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
 
 
 def _parse_docker_networks(routes, is_bridge):
@@ -41,7 +41,7 @@ def _parse_docker_networks(routes, is_bridge):
             address = ipaddress.IPv4Address(int(fields[1], 16).to_bytes(4, 'little'))
             mask = ipaddress.IPv4Address(int(fields[7], 16).to_bytes(4, 'little'))
             network = ipaddress.IPv4Network(str(address) + '/' + str(mask), strict=False)
-            if any(network.subnet_of(block) for block in _PRIVATE_NETWORKS):
+            if any(network.subnet_of(block) for block in PRIVATE_NETWORKS):
                 networks.add(network)
         except (ValueError, OverflowError, OSError):
             continue
@@ -67,27 +67,15 @@ def client_allowed(peer, networks, docker=True):
     return docker and peer.version == 4 and any(peer in network for network in _docker_networks())
 
 
-def lan_config(m, filename='openlist-lan.json'):
-    path = m.var / filename
-    if not path.exists():
-        return None
-    value = json.loads(path.read_text())
-    address = ipaddress.IPv4Address(value['address'])
-    private = [ipaddress.IPv4Network(v) for v in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')]
-    if not any(address in block for block in private):
-        raise ValueError('Openlist LAN listener requires an RFC1918 address')
-    networks = [ipaddress.IPv4Network(v) for v in value['allowedNetworks']]
-    if not networks or not all(any(n.subnet_of(b) for b in private) for n in networks):
-        raise ValueError('Openlist LAN clients must use explicitly allowed private networks')
-    return str(address), networks
-
-
 class Gateway(ThreadingHTTPServer):
     daemon_threads = True
-    def __init__(self, m, address='127.0.0.1', networks=None):
+    def __init__(self, m, address='127.0.0.1', networks=None, port=None):
         self.allowed_hosts = {'127.0.0.1', 'localhost'} if address == '127.0.0.1' else {address}
         self.allowed_networks = networks or [ipaddress.IPv4Network('127.0.0.0/8')]
-        super().__init__((address, int((m.var / 'openlist.port').read_text())), Handler)
+        if port is None:
+            port = int((m.var / 'openlist.port').read_text())
+        super().__init__((address, port), Handler)
+        self.accepting = True
         self.m, self.sessions, self.session_lock = m, {}, threading.Lock()
 
 
@@ -110,7 +98,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.connection.settimeout(5)
             peer = ipaddress.ip_address(self.client_address[0])
-            if not client_allowed(peer, self.server.allowed_networks, docker=self.server.server_address[0] != '127.0.0.1'):
+            if not self.server.accepting or not client_allowed(peer, self.server.allowed_networks, docker=self.server.server_address[0] != '127.0.0.1'):
                 return self.respond('Forbidden', 403)
             host = self.headers.get('Host', '').split(':')[0]
             if host not in self.server.allowed_hosts: return self.respond('Forbidden', 403)
@@ -131,6 +119,8 @@ class Handler(BaseHTTPRequestHandler):
                     params[part.get_param('name', header='content-disposition')] = part.get_payload(decode=True).decode()
             elif body:
                 params.update({k: v[0] for k, v in parse_qs(body.decode()).items()})
+            if not self.server.accepting:
+                return self.respond('Forbidden', 403)
             m = self.server.m
             if url.path == '/api/v2/auth/login':
                 if self.command != 'POST': return self.respond('Forbidden', 403)
@@ -244,47 +234,7 @@ def owned(m, task):
     except (ValueError, KeyError, DownloadError): return False
 
 
-class GatewayGroup:
-    def __init__(self, m):
-        self.stopping = threading.Event()
-        self.servers = [Gateway(m)]
-        threading.Thread(target=self.servers[0].serve_forever, daemon=True).start()
-        # A delayed LAN interface at boot must not stop either download engine.
-        # Keep loopback available and retry the explicit LAN bind in background.
-        self.worker = threading.Thread(target=self.start_lan, args=(m,), daemon=True)
-        self.worker.start()
-
-    def start_lan(self, m):
-        try:
-            cfg = lan_config(m)
-        except (OSError, ValueError, KeyError, TypeError):
-            print('Openlist LAN configuration invalid; loopback remains available', flush=True)
-            return
-        if not cfg:
-            return
-        while not self.stopping.is_set():
-            try:
-                server = Gateway(m, *cfg)
-            except OSError:
-                self.stopping.wait(5)
-                continue
-            if self.stopping.is_set():
-                server.server_close()
-                return
-            self.servers.append(server)
-            threading.Thread(target=server.serve_forever, daemon=True).start()
-            return
-
-    def shutdown(self):
-        self.stopping.set()
-        self.worker.join()
-        for server in self.servers:
-            server.shutdown()
-
-    def server_close(self):
-        for server in self.servers:
-            server.server_close()
-
-
 def start_gateway(m):
-    return GatewayGroup(m)
+    gateway = Gateway(m)
+    threading.Thread(target=gateway.serve_forever, daemon=True).start()
+    return gateway
