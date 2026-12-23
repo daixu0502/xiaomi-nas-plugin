@@ -20,13 +20,16 @@ from packages import Bundle, unpack
 
 LABELS = dict(dockermanager='Docker 管理', mihomo='Mihomo', taskcenter='定时任务', nascenter='控制中心',
               sshrecovery='SSH 恢复', quickshare='文件快传', downloadcenter='下载中心', mediaeditor='影视编辑')
+MENU = {'install': '安装插件', 'reinstall': '旧版切换／保留数据重装', 'update': '从离线套件更新',
+        'uninstall': '彻底卸载插件及数据', 'repair': '修复插件', 'status': '查看状态', 'recover': '覆盖恢复八个插件'}
 
 
 def show_plan(plan):
     if plan.get('requiresRecovery'):
         print('有未完成事务，将先恢复：' + ', '.join(plan['transactions']))
-    print('操作：' + plan.get('action', 'repair') + '；' +
-          ('彻底删除插件数据' if plan.get('dataPolicy') == 'delete' or plan.get('action') == 'uninstall' else '保留配置和启停状态'))
+    action = plan.get('action', 'repair')
+    policy = {'uninstall': '彻底删除插件数据', 'recover': '保留已有数据并启用八个插件'}
+    print('操作：' + MENU[action] + '；' + policy.get(action, '保留配置和启停状态'))
     for row in plan.get('targets', []):
         if isinstance(row, (list, tuple)):
             user, plugin = row
@@ -54,7 +57,7 @@ def show_result(args, result):
             print(row['user'] + ' / ' + LABELS[row['plugin']] + '：' + state)
         if result['transactions']:
             print('存在未完成事务，请运行 sh manage.sh recover：' + ', '.join(t['id'] for t in result['transactions']))
-    elif args.action == 'recover':
+    elif args.action == 'recover' and 'targets' not in result:
         pending = result.get('transactions', [])
         if args.dry_run:
             print('当前有 %d 个待恢复事务。' % len(pending))
@@ -68,6 +71,8 @@ def show_result(args, result):
         show_plan(result)
         if args.dry_run:
             print('预检未修改设备配置。' if result.get('requiresRecovery') else '预检通过，未修改设备配置。')
+        elif args.action == 'recover':
+            print('所选账号的八个插件已覆盖安装，入口已启用，后台服务已启动。')
         else:
             print('已卸载可访问部分；待存储池挂载后继续清理：' + ', '.join(result['pendingPools'])
                   if result.get('pendingPools') else '操作成功。')
@@ -75,7 +80,10 @@ def show_result(args, result):
 
 def parser():
     result = argparse.ArgumentParser(description='小米 NAS 统一插件安装器')
-    result.add_argument('action', nargs='?', choices=('install', 'reinstall', 'update', 'uninstall', 'repair', 'status', 'recover'))
+    result.add_argument('action', nargs='?', choices=tuple(MENU), help='操作，省略时打开中文菜单')
+    actions = result.add_mutually_exclusive_group()
+    for name, label in MENU.items():
+        actions.add_argument('--' + name, dest='action_flag', action='store_const', const=name, help=label)
     result.add_argument('--plugins', help='逗号分隔的插件 ID')
     result.add_argument('--users', help='逗号分隔的 NAS 账号')
     result.add_argument('--all-plugins', action='store_true')
@@ -137,6 +145,11 @@ def transaction_status():
     return pending
 
 
+def needs_bundle(args):
+    return args.action in ('install', 'reinstall', 'update') or (
+        args.action == 'recover' and (args.bundle is not None or not (args.backend or args.dry_run)))
+
+
 def backend(args):
     L.require(os.geteuid() == 0 and os.environ.get('SUDO_USER') in (None, 'root'), '需要 NAS root 终端')
     labels = dict(backup='保存回退材料', stop='暂停服务', component='安装公共组件',
@@ -146,6 +159,12 @@ def backend(args):
     manager.PROGRESS = lambda step, row: print('[' + labels.get(step, step) + ']' +
         (' ' + row['user'] + '/' + row['plugin'] if row else ''), file=sys.stderr, flush=True)
     if args.action == 'recover':
+        if args.bundle is not None:
+            bundle = Bundle(args.bundle)
+            L.require(not args.plugins, '覆盖恢复总是包含八个插件，请只选择账号')
+            users = choose('账号', manager.recovery_accounts(), args.users, args.all_users)
+            return manager.apply('recover', [(user, plugin) for user in users for plugin in L.PLUGINS],
+                                 bundle, dry_run=args.dry_run, pool=args.pool)
         if not args.dry_run:
             manager.recover_pending()
         return dict(ok=True, dryRun=args.dry_run, transactions=transaction_status(),
@@ -195,10 +214,12 @@ def remote(args):
     if not sys.stdin.isatty():
         options += ['-o', 'BatchMode=yes']
     host = 'root@' + args.ip
-    if args.action in ('install', 'reinstall', 'update'):
+    if needs_bundle(args):
         L.require(args.bundle, '请用 --bundle 指定完整离线套件目录')
         print('正在校验离线套件…', file=sys.stderr, flush=True)
         bundle = Bundle(args.bundle)
+        if args.action == 'recover':
+            manager.require_recovery_bundle(bundle)
         root = bundle.root
     else:
         root = None
@@ -246,7 +267,7 @@ def remote(args):
 
 
 def resolve_bundle(args, temporary):
-    if args.action not in ('install', 'reinstall', 'update'):
+    if not needs_bundle(args):
         return
     if args.bundle is None:
         candidate = Path(__file__).resolve().parents[2]
@@ -285,18 +306,22 @@ def execute(args):
 
 def main():
     os.umask(0o077)
-    args = parser().parse_args()
+    options = parser()
+    args = options.parse_args()
+    if args.action_flag:
+        if args.action:
+            options.error('只能指定一种操作写法，例如 recover 或 --recover')
+        args.action = args.action_flag
     if not args.action:
         L.require(sys.stdin.isatty(), '请指定操作')
-        actions = ['install', 'reinstall', 'update', 'uninstall', 'repair', 'status']
-        labels = ['安装插件', '旧版切换／保留数据重装', '从离线套件更新', '彻底卸载插件及数据', '修复插件', '查看状态']
+        actions = list(MENU)
         print('小米 NAS 统一插件管理')
-        for n, label in enumerate(labels, 1):
+        for n, label in enumerate(MENU.values(), 1):
             print('%d) %s' % (n, label))
         answer = input('选择操作：').strip()
         L.require(answer.isdigit() and 1 <= int(answer) <= len(actions), '无效操作')
         args.action = actions[int(answer) - 1]
-    if args.action in ('install', 'reinstall', 'update'):
+    if needs_bundle(args):
         with tempfile.TemporaryDirectory(prefix='minas-bundle-') as temporary:
             resolve_bundle(args, temporary)
             execute(args)
